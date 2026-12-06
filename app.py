@@ -23,7 +23,9 @@ from database import (
     get_connection,
     get_total_classes,
     save_total_classes,
-    DEFAULT_TOTAL_CLASSES
+    DEFAULT_TOTAL_CLASSES,
+    get_teacher_total_classes,
+    save_teacher_total_classes
 )
 
 from streamlit_geolocation import streamlit_geolocation
@@ -45,7 +47,7 @@ from teacher_login import teacher_login
 from teacher_dashboard import teacher_dashboard
 
 # =========================================================
-# SAMS â€” AUTOMATIC ROLE BASED THEME
+# SAMS - AUTOMATIC ROLE BASED THEME
 # =========================================================
 
 def load_role_based_theme():
@@ -147,10 +149,10 @@ def app_admin_dashboard():
         "admin_logged_in",
         False
     ):
-        st.warning("ðŸ”’ Please login as Admin first.")
+        st.warning("🔒 Please login as Admin first.")
         return
 
-    st.title("ðŸ‘‘ Admin Dashboard")
+    st.title("📊 Admin Dashboard")
 
     admin_name = st.session_state.get(
         "admin_name",
@@ -176,7 +178,7 @@ def app_admin_dashboard():
 
     if admin_menu == "Dashboard":
 
-        st.subheader("ðŸ“Š Admin Dashboard")
+        st.subheader("📊 Admin Dashboard")
 
         st.write(
             "Welcome to the Smart Attendance Management System Admin Panel."
@@ -228,7 +230,7 @@ def app_admin_dashboard():
         except sqlite3.Error as e:
 
             st.error(
-                f"âŒ Database Error: {e}"
+                f"❌ Database Error: {e}"
             )
 
             total_students = 0
@@ -248,21 +250,21 @@ def app_admin_dashboard():
         with col1:
 
             st.metric(
-                "ðŸ‘¨â€ðŸŽ“ Total Students",
+                "👨‍🎓 Total Students",
                 total_students
             )
 
         with col2:
 
             st.metric(
-                "ðŸ‘¨â€ðŸ« Total Teachers",
+                "👨‍🏫 Total Teachers",
                 total_teachers
             )
 
         with col3:
 
             st.metric(
-                "ðŸ“š Total Classes",
+                "📚 Total Classes",
                 total_classes
             )
 
@@ -334,7 +336,7 @@ def get_total_classes(year, month):
 
 st.set_page_config(
     page_title="Smart Attendance Management System",
-    page_icon="ðŸ“š",
+    page_icon="📚",
     layout="wide"
 )
 
@@ -443,7 +445,7 @@ if st.session_state.logged_in:
     if student_menu == "Dashboard":
 
         st.write("---")
-        st.subheader("ðŸ“ Location Verification")
+        st.subheader("📍 Location Verification")
 
         location = streamlit_geolocation()
 
@@ -524,325 +526,280 @@ if st.session_state.logged_in:
                 if distance <= ALLOWED_RADIUS:
 
                     st.success(
-                        "âœ… You are inside the attendance area."
+                        "☑️ You are inside the attendance area."
                     )
 
                 else:
 
                     st.error(
-                        "âŒ You are outside the attendance area."
+                        "❌ You are outside the attendance area."
                     )
 
                 # =================================================
-                # MARK ATTENDANCE
+                # MARK ATTENDANCE - BROWSER CAMERA
                 # =================================================
 
                 st.write("---")
-                st.subheader("ðŸ“ Mark Attendance")
+                st.subheader("📝 Mark Attendance")
 
                 if distance <= ALLOWED_RADIUS:
 
-                    if st.button(
-                        "Mark Attendance",
-                        type="primary",
-                        key="mark_attendance_button"
-                    ):
+                    # STEP 1 - CHECK FACE REGISTRATION
 
-                        # =====================================================
-                        # STEP 1 â€” CHECK FACE REGISTRATION
-                        # =====================================================
+                    face_conn = get_connection()
 
-                        face_conn = get_connection()
+                    try:
+                        face_cursor = face_conn.cursor()
 
-                        try:
+                        face_cursor.execute(
+                            """
+                            SELECT id
+                            FROM face_profiles
+                            WHERE student_id = ?
+                            """,
+                            (st.session_state.user_id,)
+                        )
 
-                            face_cursor = face_conn.cursor()
+                        face_profile = face_cursor.fetchone()
 
-                            face_cursor.execute(
-                                """
-                                SELECT id
-                                FROM face_profiles
-                                WHERE student_id = ?
-                                """,
-                                (st.session_state.user_id,)
-                            )
+                    except sqlite3.Error as e:
 
-                            face_profile = face_cursor.fetchone()
+                        st.error(f"Face profile database error: {e}")
+                        face_profile = None
 
-                        except sqlite3.Error as e:
+                    finally:
+                        face_conn.close()
 
-                            st.error(
-                                f"âŒ Face profile database error: {e}"
-                            )
+                    # STEP 2 - FACE REGISTRATION CHECK
 
-                            face_profile = None
+                    if face_profile is None:
 
-                        finally:
+                        st.warning("Your face is not registered.")
 
-                            face_conn.close()
+                        st.info(
+                            "Please contact the teacher to register your face."
+                        )
 
+                    else:
 
-                        # =====================================================
-                        # NO FACE REGISTERED
-                        # =====================================================
+                        st.info("📷 Face verification required.")
 
-                        if face_profile is None:
+                        # Browser camera (works on HTTPS / localhost)
 
-                            st.warning(
-                                "âš ï¸ Your face is not registered."
-                            )
+                        camera_image = st.camera_input(
+                            "Take your face photo",
+                            key="attendance_face_camera"
+                        )
 
-                            st.info(
-                                "Please contact the teacher to register your face "
-                                "before marking attendance."
-                            )
+                        # STEP 3 - VERIFY FACE BUTTON
 
+                        if st.button(
+                            "Verify Face & Mark Attendance",
+                            type="primary",
+                            key="verify_attendance_button"
+                        ):
 
-                        # =====================================================
-                        # FACE REGISTERED
-                        # =====================================================
-
-                        else:
-
-                            st.info(
-                                "ðŸ“· Face verification required."
-                            )
-
-                            st.write(
-                                "Look directly at the camera and press SPACE "
-                                "when ONE FACE - READY is displayed."
-                            )
-
-
-                            # =================================================
-                            # FACE VERIFICATION
-                            # =================================================
-
-                            face_matched, similarity, message = verify_face(
-                                st.session_state.user_id
-                            )
-
-
-                            # =================================================
-                            # FACE NOT MATCHED
-                            # =================================================
-
-                            if not face_matched:
-
-                                st.error(
-                                    "âŒ Face verification failed."
-                                )
+                            if camera_image is None:
 
                                 st.warning(
-                                    f"Reason: {message}"
+                                    "Please capture your face photo first."
                                 )
 
-                                if similarity > 0:
+                            else:
+
+                                # STEP 4 - BROWSER IMAGE FACE VERIFICATION
+
+                                face_matched, similarity, message = (
+                                    verify_face_from_image(
+                                        st.session_state.user_id,
+                                        camera_image.getvalue()
+                                    )
+                                )
+
+                                # FACE NOT MATCHED
+
+                                if not face_matched:
+
+                                    st.error("Face verification failed.")
+
+                                    st.warning(f"Reason: {message}")
+
+                                    if similarity > 0:
+                                        st.info(
+                                            f"Face similarity: {similarity:.4f}"
+                                        )
+
+                                    st.error(
+                                        "Attendance has NOT been marked."
+                                    )
+
+                                # FACE MATCHED
+
+                                else:
+
+                                    st.success(
+                                        "Face verification successful."
+                                    )
 
                                     st.info(
                                         f"Face similarity: {similarity:.4f}"
                                     )
 
-                                st.error(
-                                    "ðŸš« Attendance has NOT been marked."
-                                )
-
-
-                            # =================================================
-                            # FACE MATCHED
-                            # =================================================
-
-                            else:
-
-                                st.success(
-                                    "âœ… Face verification successful."
-                                )
-
-                                st.info(
-                                    f"Face similarity: {similarity:.4f}"
-                                )
-
-
-                                # =============================================
-                                # ATTENDANCE DATE & TIME
-                                # =============================================
-
-                                current_date = datetime.now().strftime(
-                                    "%Y-%m-%d"
-                                )
-
-                                current_time = datetime.now().strftime(
-                                    "%H:%M:%S"
-                                )
-
-
-                                # =============================================
-                                # SAVE ATTENDANCE
-                                # =============================================
-
-                                conn = get_connection()
-
-                                try:
-
-                                    cursor = conn.cursor()
-
-                                    # -----------------------------------------
-                                    # CHECK CLASS ATTENDANCE STATUS
-                                    # -----------------------------------------
-
-                                    cursor.execute(
-                                        """
-                                        CREATE TABLE IF NOT EXISTS class_control
-                                        (
-                                            id INTEGER PRIMARY KEY,
-                                            attendance_open INTEGER DEFAULT 1
-                                        )
-                                        """
+                                    current_date = datetime.now().strftime(
+                                        "%Y-%m-%d"
                                     )
 
-                                    cursor.execute(
-                                        """
-                                        SELECT attendance_open
-                                        FROM class_control
-                                        WHERE id = 1
-                                        """
+                                    current_time = datetime.now().strftime(
+                                        "%H:%M:%S"
                                     )
 
-                                    class_status = cursor.fetchone()
+                                    # STEP 5 - SAVE ATTENDANCE
 
-                                    if class_status is None:
+                                    conn = get_connection()
+
+                                    try:
+
+                                        cursor = conn.cursor()
 
                                         cursor.execute(
                                             """
-                                            INSERT INTO class_control
+                                            CREATE TABLE IF NOT EXISTS class_control
                                             (
-                                                id,
-                                                attendance_open
+                                                id INTEGER PRIMARY KEY,
+                                                attendance_open INTEGER DEFAULT 1
                                             )
-                                            VALUES (?, ?)
-                                            """,
-                                            (1, 1)
+                                            """
                                         )
-
-                                        conn.commit()
-
-                                        attendance_open = True
-
-                                    else:
-
-                                        attendance_open = bool(
-                                            class_status[0]
-                                        )
-
-                                    # -----------------------------------------
-                                    # BLOCK ATTENDANCE IF CLASSES ARE CLOSED
-                                    # -----------------------------------------
-
-                                    if not attendance_open:
-
-                                        st.error(
-                                            "ðŸ”’ Classes are currently closed. "
-                                            "You cannot mark attendance."
-                                        )
-
-                                    else:
-
-                                        # -----------------------------------------
-                                        # CHECK DUPLICATE ATTENDANCE
-                                        # -----------------------------------------
 
                                         cursor.execute(
                                             """
-                                            SELECT id
-                                            FROM attendance
-                                            WHERE student_id = ?
-                                            AND date = ?
-                                            """,
-                                            (
-                                                st.session_state.user_id,
-                                                current_date
-                                            )
+                                            SELECT attendance_open
+                                            FROM class_control
+                                            WHERE id = 1
+                                            """
                                         )
 
-                                        record = cursor.fetchone()
+                                        class_status = cursor.fetchone()
 
-                                        if record:
+                                        if class_status is None:
 
-                                            st.warning(
-                                                "âš ï¸ Attendance already marked today!"
+                                            cursor.execute(
+                                                """
+                                                INSERT INTO class_control
+                                                (id, attendance_open)
+                                                VALUES (?, ?)
+                                                """,
+                                                (1, 1)
+                                            )
+
+                                            conn.commit()
+                                            attendance_open = True
+
+                                        else:
+
+                                            attendance_open = bool(
+                                                class_status[0]
+                                            )
+
+                                        # CHECK CLASS STATUS
+
+                                        if not attendance_open:
+
+                                            st.error(
+                                                "Classes are currently closed. "
+                                                "You cannot mark attendance."
                                             )
 
                                         else:
 
-                                            # -------------------------------------
-                                            # INSERT ATTENDANCE
-                                            # -------------------------------------
+                                            # CHECK DUPLICATE ATTENDANCE
 
                                             cursor.execute(
                                                 """
-                                                INSERT INTO attendance
-                                                (
-                                                    student_id,
-                                                    date,
-                                                    time,
-                                                    status,
-                                                    latitude,
-                                                    longitude,
-                                                    distance
-                                                )
-                                                VALUES (?, ?, ?, ?, ?, ?, ?)
+                                                SELECT id
+                                                FROM attendance
+                                                WHERE student_id = ?
+                                                AND date = ?
                                                 """,
                                                 (
                                                     st.session_state.user_id,
-                                                    current_date,
-                                                    current_time,
-                                                    "Present",
-                                                    latitude,
-                                                    longitude,
-                                                    distance
+                                                    current_date
                                                 )
                                             )
 
-                                            conn.commit()
+                                            record = cursor.fetchone()
 
-                                            # -------------------------------------
-                                            # SUCCESS
-                                            # -------------------------------------
+                                            if record:
 
-                                            st.success(
-                                                "âœ… Attendance Marked Successfully!"
-                                            )
+                                                st.warning(
+                                                    "Attendance already marked today!"
+                                                )
 
-                                            st.info(
-                                                f"Time: {current_time}"
-                                            )
+                                            else:
 
-                                            st.info(
-                                                f"Distance: {distance:.2f} meters"
-                                            )
+                                                # INSERT ATTENDANCE
 
-                                            st.info(
-                                                f"Face Similarity: {similarity:.4f}"
-                                            )
+                                                cursor.execute(
+                                                    """
+                                                    INSERT INTO attendance
+                                                    (
+                                                        student_id,
+                                                        date,
+                                                        time,
+                                                        status,
+                                                        latitude,
+                                                        longitude,
+                                                        distance
+                                                    )
+                                                    VALUES (?, ?, ?, ?, ?, ?, ?)
+                                                    """,
+                                                    (
+                                                        st.session_state.user_id,
+                                                        current_date,
+                                                        current_time,
+                                                        "Present",
+                                                        latitude,
+                                                        longitude,
+                                                        distance
+                                                    )
+                                                )
 
-                                except sqlite3.Error as e:
+                                                conn.commit()
 
-                                    conn.rollback()
+                                                st.success(
+                                                    "Attendance Marked Successfully!"
+                                                )
 
-                                    st.error(
-                                        f"âŒ Database Error: {e}"
-                                    )
+                                                st.info(
+                                                    f"Time: {current_time}"
+                                                )
 
-                                finally:
+                                                st.info(
+                                                    f"Distance: {distance:.2f} meters"
+                                                )
 
-                                    conn.close()
+                                                st.info(
+                                                    f"Face Similarity: {similarity:.4f}"
+                                                )
 
-                    else:
+                                    except sqlite3.Error as e:
 
-                        st.error(
-                            f"âŒ You are outside the attendance area. "
-                            f"Distance: {distance:.2f} meters"
-                        )
+                                        conn.rollback()
+
+                                        st.error(
+                                            f"Database Error: {e}"
+                                        )
+
+                                    finally:
+                                        conn.close()
+
+                else:
+
+                    st.error(
+                        f"You are outside the attendance area. "
+                        f"Distance: {distance:.2f} meters"
+                    )
+
 
     # =====================================================
     # STUDENT ATTENDANCE HISTORY
@@ -851,7 +808,7 @@ if st.session_state.logged_in:
     elif student_menu == "Attendance History":
 
         st.write("---")
-        st.subheader("ðŸ“‹ My Attendance History")
+        st.subheader("📋 My Attendance History")
 
         conn = get_connection()
 
@@ -880,7 +837,7 @@ if st.session_state.logged_in:
         except sqlite3.Error as e:
 
             st.error(
-                f"âŒ Database Error: {e}"
+                f"❌ Database Error: {e}"
             )
 
             records = []
@@ -922,7 +879,7 @@ if st.session_state.logged_in:
     st.write("---")
 
     if st.button(
-        "ðŸšª Logout",
+        "🚪 Logout",
         key="student_logout"
     ):
 
@@ -976,7 +933,7 @@ else:
 
     if choice == "Register":
 
-        st.subheader("ðŸ‘¨â€ðŸŽ“ Student Registration")
+        st.header("🎓 Student Registration")
 
         name = st.text_input(
             "Name",
@@ -1030,7 +987,7 @@ else:
                     conn.commit()
 
                     st.success(
-                        "âœ… Registration Successful!"
+                        "☑️ Registration Successful!"
                     )
 
                 except sqlite3.IntegrityError:
@@ -1042,7 +999,7 @@ else:
                 except sqlite3.Error as e:
 
                     st.error(
-                        f"âŒ Database Error: {e}"
+                        f"❌ Database Error: {e}"
                     )
 
                 finally:
@@ -1056,7 +1013,7 @@ else:
 
     elif choice == "Login":
 
-        st.subheader("ðŸ” Student Login")
+        st.header("🎓 Student Login")
 
         email = st.text_input(
             "Email",
@@ -1099,7 +1056,7 @@ else:
             except sqlite3.Error as e:
 
                 st.error(
-                    f"âŒ Database Error: {e}"
+                    f"❌ Database Error: {e}"
                 )
 
                 user = None
@@ -1119,7 +1076,7 @@ else:
             else:
 
                 st.error(
-                    "âŒ Invalid Email or Password"
+                    "❌ Invalid Email or Password"
                 )
 
     # =====================================================
@@ -1188,27 +1145,32 @@ else:
         # TEACHER SIDEBAR
         # =================================================
 
+
+
         teacher_menu = st.sidebar.selectbox(
-        "Teacher Menu",
-        [
-            "ðŸ  Dashboard",
-            "ðŸ‘¨â€ðŸŽ“ Student Management",
-            "ðŸ“… Attendance",
-            "âš™ï¸ Class Settings",
-            "ðŸ“Š Reports",
-            "ðŸ“ˆ Analytics",
-            "ðŸ“¥ Export"
-        ],
-        key="teacher_menu"
+            "Teacher Menu",
+            [
+                "👨‍🏫 Dashboard",
+                "🎓 Student Management",
+                "📅 Attendance",
+                "⚙️ Class Settings",
+                "📊 Reports",
+                "📈 Analytics",
+                "📈 Export"
+            ],
+            key="teacher_menu"
         )
+
+
 
 
         # =================================================
         # TEACHER HEADER
         # =================================================
 
-        st.subheader(
-            f"ðŸ‘¨â€ðŸ« Welcome {st.session_state.teacher_name.replace(' Teacher', '')} Sir"
+
+        st.header(
+            f"👨‍🏫 Welcome {st.session_state.teacher_name.replace(' Teacher', '')} Sir"
         )
 
         st.write("---")
@@ -1223,15 +1185,16 @@ else:
         try:
 
             cursor = conn.cursor()
+            teacher_db_id = int(st.session_state.teacher_id)
 
 
             # =================================================
             # DASHBOARD
             # =================================================
 
-            if teacher_menu == "ðŸ  Dashboard":
+            if teacher_menu == "👨‍🏫 Dashboard":
 
-                st.subheader("ðŸ  Teacher Dashboard")
+                st.subheader("👨‍🏫 Teacher Dashboard")
 
 
                 # ---------------------------------------------
@@ -1306,7 +1269,7 @@ else:
                 # ---------------------------------------------
 
                 st.subheader(
-                    "ðŸ“Š Today's Statistics"
+                    "👨‍🏫 Today's Statistics"
                 )
 
                 col1, col2, col3, col4, col5 = st.columns(5)
@@ -1361,7 +1324,7 @@ else:
                 st.write("---")
 
                 st.subheader(
-                    "ðŸ“… Today's Attendance"
+                    "☑️ Today's Attendance"
                 )
 
                 cursor.execute(
@@ -1412,10 +1375,10 @@ else:
             # STUDENT MANAGEMENT
             # =================================================
 
-            elif teacher_menu == "ðŸ‘¨â€ðŸŽ“ Student Management":
+            elif teacher_menu == "🎓 Student Management":
 
                 st.subheader(
-                    "ðŸ‘¨â€ðŸŽ“ Student Management"
+                    "🎓 Student Management"
                 )
 
 
@@ -1426,7 +1389,7 @@ else:
                 st.write("---")
 
                 st.subheader(
-                    "ðŸ”Ž Search Student"
+                    "🔍Search Student"
                 )
 
                 search_name = st.text_input(
@@ -1477,7 +1440,7 @@ else:
                     else:
 
                         st.warning(
-                            "âš ï¸ No matching student found."
+                            "⚠️ No matching student found."
                         )
 
 
@@ -1488,7 +1451,7 @@ else:
                 st.write("---")
 
                 st.subheader(
-                    "ðŸ‘¨â€ðŸŽ“ All Registered Students"
+                    "🎓 All Registered Students"
                 )
 
                 cursor.execute(
@@ -1503,6 +1466,103 @@ else:
                 )
 
                 students_list = cursor.fetchall()
+
+                # =============================================
+                # ASSIGN STUDENT TO LOGGED-IN TEACHER
+                # =============================================
+
+                st.write("---")
+                st.subheader("➕ Assign Student to Teacher")
+
+                cursor.execute(
+                    """
+                    SELECT
+                        s.id,
+                        s.name,
+                        s.email
+                    FROM students s
+                    WHERE NOT EXISTS (
+                        SELECT 1
+                        FROM teacher_student ts
+                        WHERE ts.student_id = s.id
+                    )
+                    ORDER BY s.name
+                    """
+                )
+
+                unassigned_students = cursor.fetchall()
+
+                if unassigned_students:
+
+                    available_options = {
+                        f"{student[1]} ({student[2]})": student[0]
+                        for student in unassigned_students
+                    }
+
+                    selected_student = st.selectbox(
+                        "Select Student to Assign",
+                        list(available_options.keys()),
+                        key="assign_student_select"
+                    )
+
+                    if st.button(
+                        "➕ Assign Student",
+                        key="assign_student_button"
+                    ):
+
+                        selected_student_id = available_options[
+                            selected_student
+                        ]
+
+                        cursor.execute(
+                            """
+                            SELECT 1
+                            FROM teacher_student
+                            WHERE teacher_id = ?
+                            AND student_id = ?
+                            """,
+                            (
+                                teacher_db_id,
+                                selected_student_id
+                            )
+                        )
+
+                        already_assigned = cursor.fetchone()
+
+                        if not already_assigned:
+
+                            cursor.execute(
+                                """
+                                INSERT INTO teacher_student
+                                (teacher_id, student_id)
+                                VALUES (?, ?)
+                                """,
+                                (
+                                    teacher_db_id,
+                                    selected_student_id
+                                )
+                            )
+
+                            cursor.connection.commit()
+
+                            st.success(
+                                "Student successfully assigned!"
+                            )
+
+                            st.rerun()
+
+                        else:
+
+                            st.warning(
+                                "This student is already assigned."
+                            )
+
+                else:
+
+                    st.info(
+                        "All students are already assigned to teachers."
+                    )
+
 
 
                 if students_list:
@@ -1532,7 +1592,7 @@ else:
                     # =================================================
 
                     st.write("---")
-                    st.subheader("âœï¸ Edit Student")
+                    st.subheader("✏️ Edit Student")
 
                     if students_list:
 
@@ -1588,7 +1648,7 @@ else:
                             # ---------------------------------------------
 
                             if st.button(
-                                "ðŸ’¾ Update Student",
+                                "✏️ Update Student",
                                 type="primary",
                                 key="update_student_button"
                             ):
@@ -1599,7 +1659,7 @@ else:
                                 if not new_name or not new_email:
 
                                     st.warning(
-                                        "âš ï¸ Name and Email cannot be empty."
+                                        "⚠️ Name and Email cannot be empty."
                                     )
 
                                 else:
@@ -1623,7 +1683,7 @@ else:
                                         conn.commit()
 
                                         st.success(
-                                            "âœ… Student details updated successfully."
+                                            "✅ Student details updated successfully."
                                         )
 
                                         st.rerun()
@@ -1631,7 +1691,7 @@ else:
                                     except sqlite3.IntegrityError:
 
                                         st.error(
-                                            "âŒ This email is already registered "
+                                            "❌ This email is already registered "
                                             "with another student."
                                         )
 
@@ -1640,7 +1700,7 @@ else:
                                         conn.rollback()
 
                                         st.error(
-                                            f"âŒ Database Error: {e}"
+                                            f"❌ Database Error: {e}"
                                         )
 
                     else:
@@ -1654,7 +1714,7 @@ else:
                     # =================================================
 
                     st.write("---")
-                    st.subheader("ðŸ‘¤ Student Profile")
+                    st.subheader("👩‍🎓 Student Profile")
 
                     if students_list:
 
@@ -1698,7 +1758,7 @@ else:
                             student_email = profile_student[2]
 
                             st.write("---")
-                            st.subheader("ðŸ“‹ Student Information")
+                            st.subheader("📋 Student Information")
 
                             col1, col2, col3 = st.columns(3)
 
@@ -1777,7 +1837,6 @@ else:
                                 ) * 100
 
                             else:
-
                                 attendance_percentage = 0
 
 
@@ -1786,10 +1845,9 @@ else:
                             # -------------------------------------------------
 
                             st.write("---")
-                            st.subheader("ðŸ“Š Attendance Statistics")
+                            st.subheader("📊 Attendance Statistics")
 
                             col1, col2, col3 = st.columns(3)
-
 
                             with col1:
 
@@ -1806,7 +1864,6 @@ else:
                                     monthly_classes
                                 )
 
-
                             with col3:
 
                                 st.metric(
@@ -1820,7 +1877,7 @@ else:
                             # =================================================
 
                             st.write("---")
-                            st.subheader("ðŸ“… Attendance History")
+                            st.subheader("📊 Attendance History")
 
                             cursor.execute(
                                 """
@@ -1886,12 +1943,12 @@ else:
                                 st.info(
                                     "No attendance records found for this student."
                                 )
-                                                    # =================================================
+                    # =================================================
                     # FACE REGISTRATION
                     # =================================================
 
                     st.write("---")
-                    st.subheader("ðŸ“¸ Register Student Face")
+                    st.subheader("💾 Register Student Face")
 
                     face_student_options = {
                         f"{student[1]} (ID: {student[0]})":
@@ -1955,7 +2012,7 @@ else:
                         if existing_face:
 
                             st.success(
-                                "âœ… Face is already registered "
+                                "💾 Face is already registered "
                                 "for this student."
                             )
 
@@ -1965,14 +2022,14 @@ else:
                             )
 
                             st.warning(
-                                "âš ï¸ Capturing a new face will "
+                                "💾Capturing a new face will "
                                 "replace the existing face registration."
                             )
 
                         else:
 
                             st.warning(
-                                "âš ï¸ Face is not registered "
+                                "💾Face is not registered "
                                 "for this student."
                             )
                         # -------------------------------------------------
@@ -1982,7 +2039,7 @@ else:
                         camera_image = None
 
                         if st.button(
-                            "ðŸ“· Open Camera",
+                            "📷 Open Camera",
                             key="open_student_face_camera_button"
                         ):
                             st.session_state.open_student_face_camera = True
@@ -1993,18 +2050,18 @@ else:
                         if st.session_state.open_student_face_camera:
 
                             camera_image = st.camera_input(
-                                "ðŸ“· Take Student Face Photo",
+                                "📷 Take Student Face Photo",
                                 key="student_face_camera",
                                 resolution="720p"
                             )
                             if st.button(
-                                "ðŸ’¾ Register Face",
+                                "💾 Register Face",
                                 type="primary",
                                 key="save_student_face_button"
                             ):
 
                                 with st.spinner(
-                                    "ðŸ”„ Detecting face and creating embedding..."
+                                    "🔍 Detecting face and creating embedding..."
                                 ):
 
                                     embedding, message = (
@@ -2020,7 +2077,7 @@ else:
                                 if embedding is None:
 
                                     st.error(
-                                        f"âŒ {message}"
+                                        f"❌ {message}"
                                     )
 
                                 # -------------------------------------------------
@@ -2030,11 +2087,11 @@ else:
                                 else:
 
                                     st.success(
-                                        f"âœ… {message}"
+                                        f"💬 {message}"
                                     )
 
                                     with st.spinner(
-                                        "ðŸ’¾ Saving face registration..."
+                                        "☑️ Saving face registration..."
                                     ):
 
                                         success, save_message = (
@@ -2047,7 +2104,7 @@ else:
                                     if success:
 
                                         st.success(
-                                            f"âœ… {save_message}"
+                                            f"✅ {save_message}"
                                         )
 
                                         st.info(
@@ -2062,7 +2119,7 @@ else:
                                     else:
 
                                         st.error(
-                                            f"âŒ {save_message}"
+                                            f"☑️ {save_message}"
                                         )
 
                     # -----------------------------------------
@@ -2072,7 +2129,7 @@ else:
                     st.write("---")
 
                     st.subheader(
-                        "ðŸ—‘ï¸ Remove Student"
+                        "🗑️ Remove Student"
                     )
 
                     student_options = {
@@ -2092,7 +2149,7 @@ else:
                     ]
 
                     st.warning(
-                        "âš ï¸ Removing a student will also "
+                        "⚠️ Removing a student will also "
                         "remove all attendance records "
                         "of that student."
                     )
@@ -2103,7 +2160,7 @@ else:
                     )
 
                     if st.button(
-                        "ðŸ—‘ï¸ Remove Selected Student",
+                        "🗑️ Remove Selected Student",
                         type="secondary",
                         key="remove_student_button"
                     ):
@@ -2111,7 +2168,7 @@ else:
                         if not confirm_delete:
 
                             st.error(
-                                "âŒ Please confirm the deletion first."
+                                "❌ Please confirm the deletion first."
                             )
 
                         else:
@@ -2154,7 +2211,6 @@ else:
 
                                 conn.commit()
 
-
                                 # -----------------------------------------
                                 # VERIFY DELETION
                                 # -----------------------------------------
@@ -2194,7 +2250,7 @@ else:
                                 ):
 
                                     st.success(
-                                        "âœ… Student removed successfully."
+                                        "✅ Student removed successfully."
                                     )
 
                                     st.info(
@@ -2208,7 +2264,7 @@ else:
                                 else:
 
                                     st.error(
-                                        "âŒ Student deletion could not be verified."
+                                        "❌ Student deletion could not be verified."
                                     )
 
                             except sqlite3.Error as e:
@@ -2216,7 +2272,7 @@ else:
                                 conn.rollback()
 
                                 st.error(
-                                    f"âŒ Database Error: {e}"
+                                    f"❌ Database Error: {e}"
                                 )
 
                                 # =================================================
@@ -2224,7 +2280,7 @@ else:
                                 # =================================================
 
                                 st.write("---")
-                                st.subheader("âœï¸ Edit Student")
+                                st.subheader("✏️ Edit Student")
 
                                 if students_list:
 
@@ -2290,7 +2346,7 @@ else:
                                             )
 
                                             update_student = st.form_submit_button(
-                                                "ðŸ’¾ Update Student",
+                                                "👩‍🎓 Update Student",
                                                 type="primary"
                                             )
 
@@ -2302,7 +2358,7 @@ else:
                                                 if not new_name or not new_email:
 
                                                     st.warning(
-                                                        "âš ï¸ Name and Email cannot be empty."
+                                                        "⚠️ Name and Email cannot be empty."
                                                     )
 
                                                 else:
@@ -2352,7 +2408,7 @@ else:
                                                         conn.commit()
 
                                                         st.success(
-                                                            "âœ… Student details updated successfully."
+                                                            "☑️ Student details updated successfully."
                                                         )
 
                                                         st.rerun()
@@ -2362,7 +2418,7 @@ else:
                                                         conn.rollback()
 
                                                         st.error(
-                                                            "âŒ This email is already registered "
+                                                            "❌ This email is already registered "
                                                             "with another student."
                                                         )
 
@@ -2371,7 +2427,7 @@ else:
                                                         conn.rollback()
 
                                                         st.error(
-                                                            f"âŒ Database Error: {e}"
+                                                            f"❌ Database Error: {e}"
                                                         )
 
                                 else:
@@ -2388,7 +2444,7 @@ else:
                                 conn.rollback()
 
                                 st.error(
-                                    f"âŒ Database Error: {e}"
+                                    f"❌ Database Error: {e}"
                                 )
 
 
@@ -2403,10 +2459,10 @@ else:
             # ATTENDANCE
             # =================================================
 
-            elif teacher_menu == "ðŸ“… Attendance":
+            elif teacher_menu == "📅 Attendance":
 
                 st.subheader(
-                    "ðŸ“… Attendance Management"
+                    "📈 Attendance Management"
                 )
 
 
@@ -2417,7 +2473,7 @@ else:
                 st.write("---")
 
                 st.subheader(
-                    "ðŸ“… Today's Attendance"
+                    "📈 Today's Attendance"
                 )
 
                 today = datetime.now().strftime(
@@ -2481,7 +2537,7 @@ else:
                 st.write("---")
 
                 st.subheader(
-                    "ðŸ“… Date-wise Attendance"
+                    "📈 Date-wise Attendance"
                 )
 
 
@@ -2557,7 +2613,7 @@ else:
                 # =================================================
 
                 st.write("---")
-                st.subheader("ðŸ”Ž Filter Attendance")
+                st.subheader("💹 Filter Attendance")
 
                 # =================================================
                 # FILTER INPUTS
@@ -2719,7 +2775,7 @@ else:
                     ).encode("utf-8")
 
                     st.download_button(
-                        label="â¬‡ï¸ Download Filtered Attendance",
+                        label="⬇️ Download Filtered Attendance",
                         data=filtered_csv,
                         file_name="filtered_attendance.csv",
                         mime="text/csv",
@@ -2731,7 +2787,6 @@ else:
                     st.info(
                         "No attendance records match the selected filters."
                     )
-
 
                     # =========================================================
                     # ATTENDANCE MONTH / YEAR FILTER
@@ -2753,7 +2808,6 @@ else:
                         )
 
                     with filter_col2:
-
                         month_names = [
                             "January",
                             "February",
@@ -2807,7 +2861,7 @@ else:
                         )
                     )
 
-                    student_attendance = cursor.fetchall()  
+                    student_attendance = cursor.fetchall()
 
                     if student_attendance:
 
@@ -2929,14 +2983,14 @@ else:
                         with col1:
 
                             st.metric(
-                                "Attendance Records",
+                                "📊 Attendance Records",
                                 total_records
                             )
 
                         with col2:
 
                             st.metric(
-                                "Present",
+                                "📊 Present",
                                 monthly_present
                             )
 
@@ -2965,9 +3019,9 @@ else:
             # ATTENDANCE REPORT
             # =========================================================
 
-            elif teacher_menu == "ðŸ“Š Reports":
+            elif teacher_menu == "📊 Reports":
 
-                st.subheader("ðŸ“Š Attendance Report")
+                st.subheader("📊 Attendance Report")
                 st.write("---")
 
                 current_date = datetime.now()
@@ -3019,7 +3073,8 @@ else:
                 # TOTAL CLASSES
                 # -----------------------------------------------------
 
-                report_total_classes = get_total_classes(
+                report_total_classes = get_teacher_total_classes(
+                    teacher_db_id,
                     int(report_year),
                     report_month
                 )
@@ -3036,12 +3091,16 @@ else:
                 cursor.execute(
                     """
                     SELECT
-                        id,
-                        name,
-                        email
-                    FROM students
-                    ORDER BY name
-                    """
+                        s.id,
+                        s.name,
+                        s.email
+                    FROM students s
+                    INNER JOIN teacher_student ts
+                        ON s.id = ts.student_id
+                    WHERE ts.teacher_id = ?
+                    ORDER BY s.name
+                    """,
+                    (teacher_db_id,)
                 )
 
                 students = cursor.fetchall()
@@ -3127,13 +3186,13 @@ else:
                     st.write("---")
 
                     st.subheader(
-                        "âš ï¸ Low Attendance Alert"
+                        "⚠️ Low Attendance Alert"
                     )
 
                     if not low_attendance_df.empty:
 
                         st.warning(
-                            f"âš ï¸ {len(low_attendance_df)} student(s) "
+                            f"⚠️ {len(low_attendance_df)} student(s) "
                             "have attendance below 70%."
                         )
 
@@ -3154,7 +3213,7 @@ else:
                     else:
 
                         st.success(
-                            "âœ… No student has attendance below 70%."
+                            "⚠️ No student has attendance below 70%."
                         )
 
                     st.dataframe(
@@ -3169,14 +3228,14 @@ else:
 
                     st.write("---")
 
-                    st.subheader("ðŸ“¥ Export Attendance Report")
+                    st.subheader("📥 Export Attendance Report")
 
                     csv_data = report_df.to_csv(
                         index=False
                     ).encode("utf-8")
 
                     st.download_button(
-                        label="ðŸ“¥ Download CSV Report",
+                        label="📥 Download CSV Report",
                         data=csv_data,
                         file_name=(
                             f"Attendance_Report_"
@@ -3197,9 +3256,9 @@ else:
             # CLASS SETTINGS
             # =========================================================
 
-            elif teacher_menu == "âš™ï¸ Class Settings":
+            elif teacher_menu == "⚙️ Class Settings":
 
-                st.subheader("âš™ï¸ Class Settings")
+                st.subheader("⚙️ Class Settings")
                 st.write("---")
 
                 st.info(
@@ -3209,10 +3268,10 @@ else:
 
                 st.write("---")
 
-                st.subheader("ðŸ” Teacher Account")
+                st.subheader("👩‍🏫 Teacher Account")
 
                 if st.button(
-                    "ðŸšª Teacher Logout",
+                    "👩‍🏫 Teacher Logout",
                     key="teacher_logout_class_settings",
                     type="primary"
                 ):
@@ -3220,6 +3279,7 @@ else:
                     st.session_state.teacher_id = None
                     st.session_state.teacher_name = None
                     st.rerun()
+
                 # ---------------------------------------------------------
                 # CLASS STATUS
                 # ---------------------------------------------------------
@@ -3227,21 +3287,21 @@ else:
                 if "classes_attendance_open" not in st.session_state:
                     st.session_state.classes_attendance_open = True
 
-                st.subheader("ðŸ“… Class Attendance Status")
+                st.subheader("📈 Class Attendance Status")
 
                 if st.session_state.classes_attendance_open:
 
                     st.success(
-                        "ðŸŸ¢ Attendance is OPEN. Students can mark their attendance."
+                        "🔓 Attendance is OPEN. Students can mark their attendance."
                     )
 
                     if st.button(
-                        "ðŸ”’ Close Classes",
+                        "🔒 Close Classes",
                         key="close_classes_button"
                     ):
                         st.session_state.classes_attendance_open = False
                         st.success(
-                            "ðŸ”’ Classes have been closed. "
+                            "🔒 Classes have been closed. "
                             "Students can no longer mark attendance."
                         )
                         st.rerun()
@@ -3249,16 +3309,16 @@ else:
                 else:
 
                     st.error(
-                        "ðŸ”´ Attendance is CLOSED. Students cannot mark attendance."
+                        "🔒 Attendance is CLOSED. Students cannot mark attendance."
                     )
 
                     if st.button(
-                        "ðŸ”“ Open Classes",
+                        "🔓 Open Classes",
                         key="open_classes_button"
                     ):
                         st.session_state.classes_attendance_open = True
                         st.success(
-                            "ðŸ”“ Classes have been opened. "
+                            "🔓 Classes have been opened. "
                             "Students can now mark attendance."
                         )
                         st.rerun()
@@ -3266,53 +3326,9 @@ else:
                 st.write("---")
 
                 # ---------------------------------------------------------
-                # TOTAL CLASSES
                 # ---------------------------------------------------------
-
-
-                # ---------------------------------------------------------
-                # TOTAL CLASSES
-                # ---------------------------------------------------------
-
-                st.subheader("ðŸ“š Total Classes")
-
-                # Initialize before creating the widget
-                if "teacher_total_classes" not in st.session_state:
-                    st.session_state.teacher_total_classes = 30
-
-                def increase_teacher_classes():
-                    st.session_state.teacher_total_classes += 1
-
-                def decrease_teacher_classes():
-                    if st.session_state.teacher_total_classes > 0:
-                        st.session_state.teacher_total_classes -= 1
-
-                total_classes = st.number_input(
-                    "Total Number of Classes",
-                    min_value=0,
-                    step=1,
-                    key="teacher_total_classes"
-                )
-
-                col1, col2 = st.columns(2)
-
-                with col1:
-                    st.button(
-                        "âž• Increase Classes",
-                        key="increase_classes_button",
-                        on_click=increase_teacher_classes
-                    )
-
-                with col2:
-                    st.button(
-                        "âž– Decrease Classes",
-                        key="decrease_classes_button",
-                        on_click=decrease_teacher_classes
-                    )
-
-                # -----------------------------------------------------
                 # SELECT YEAR
-                # -----------------------------------------------------
+                # ---------------------------------------------------------
 
                 current_year = datetime.now().year
 
@@ -3325,23 +3341,14 @@ else:
                     key="class_settings_year"
                 )
 
-                # -----------------------------------------------------
+                # ---------------------------------------------------------
                 # SELECT MONTH
-                # -----------------------------------------------------
+                # ---------------------------------------------------------
 
                 month_names = [
-                    "January",
-                    "February",
-                    "March",
-                    "April",
-                    "May",
-                    "June",
-                    "July",
-                    "August",
-                    "September",
-                    "October",
-                    "November",
-                    "December"
+                    "January", "February", "March", "April",
+                    "May", "June", "July", "August",
+                    "September", "October", "November", "December"
                 ]
 
                 selected_month_name = st.selectbox(
@@ -3353,75 +3360,91 @@ else:
 
                 month = month_names.index(selected_month_name) + 1
 
-                # -----------------------------------------------------
-                # CHECK EXISTING SETTING
-                # -----------------------------------------------------
+                # ---------------------------------------------------------
+                # LOAD TEACHER-SPECIFIC CLASSES
+                # ---------------------------------------------------------
 
-                default_classes = get_total_classes(
+                saved_classes = get_teacher_total_classes(
+                    teacher_db_id,
                     int(year),
                     int(month)
                 )
 
-                # -----------------------------------------------------
-                # TOTAL CLASSES
-                # -----------------------------------------------------
-
-                total_classes = st.number_input(
-                    "Total Classes",
-                    min_value=1,
-                    max_value=100,
-                    value=int(default_classes),
-                    step=1,
-                    key="class_settings_total"
+                classes_key = (
+                    f"teacher_monthly_classes_"
+                    f"{teacher_db_id}_{int(year)}_{int(month)}"
                 )
 
-                # -----------------------------------------------------
-                # SELECTED INFORMATION
-                # -----------------------------------------------------
+                if classes_key not in st.session_state:
+                    st.session_state[classes_key] = int(saved_classes)
 
-                st.write(
-                    f"Selected Month: **{selected_month_name} {int(year)}**"
+                st.write("---")
+                st.subheader("Monthly Total Classes")
+
+                col1, col2 = st.columns(2)
+
+                with col1:
+                    if st.button(
+                        "Increase Classes",
+                        key=f"increase_classes_{teacher_db_id}_{year}_{month}"
+                    ):
+                        st.session_state[classes_key] += 1
+
+                with col2:
+                    if st.button(
+                        "Decrease Classes",
+                        key=f"decrease_classes_{teacher_db_id}_{year}_{month}"
+                    ):
+                        st.session_state[classes_key] = max(
+                            0,
+                            st.session_state[classes_key] - 1
+                        )
+
+                total_classes = st.number_input(
+                    "Total Number of Classes",
+                    min_value=0,
+                    max_value=100,
+                    step=1,
+                    key=classes_key
+                )
+
+                st.info(
+                    f"Teacher: {st.session_state.teacher_name} | "
+                    f"Month: {selected_month_name} {int(year)}"
                 )
 
                 st.write(
                     f"Total Classes: **{int(total_classes)}**"
                 )
 
-                # -----------------------------------------------------
-                # SAVE CLASS SETTING
-                # -----------------------------------------------------
-
                 if st.button(
-                    "ðŸ’¾ Save Class Setting",
-                    key="save_class_setting"
+                    "Save Class Setting",
+                    key=f"save_teacher_class_setting_{teacher_db_id}_{year}_{month}"
                 ):
-
                     try:
-
-                        save_total_classes(
+                        save_teacher_total_classes(
+                            teacher_db_id,
                             int(year),
                             int(month),
                             int(total_classes)
                         )
 
                         st.success(
-                            f"Total classes saved successfully for "
-                            f"{selected_month_name} {int(year)}."
+                            f"Your monthly total classes saved successfully "
+                            f"for {selected_month_name} {int(year)}."
                         )
 
                     except Exception as e:
-
                         st.error(
-                            f"Unable to save class setting: {e}"
+                            f"Unable to save your class setting: {e}"
                         )
 
 
-            elif teacher_menu == "ðŸ“ˆ Analytics":
 
-                st.subheader(
-                    "ðŸ“ˆ Attendance Analytics"
-                )
 
+            elif teacher_menu == "📈 Analytics":
+
+                st.subheader("📈 Attendance Analytics")
                 st.write("---")
 
                 selected_month = st.date_input(
@@ -3433,45 +3456,89 @@ else:
                 year = selected_month.year
                 month = selected_month.month
 
-                # =====================================================
-                # GET TOTAL CLASSES FOR SELECTED MONTH
-                # =====================================================
-
-                monthly_classes = get_total_classes(
+                # GET TOTAL CLASSES
+                monthly_classes = get_teacher_total_classes(
+                    teacher_db_id,
                     year,
                     month
                 )
 
                 st.info(
-                    f"ðŸ“… {month:02d}/{year} | "
+                    f"📅 {month:02d}/{year} | "
                     f"Total Classes: **{monthly_classes}**"
                 )
 
-                cursor.execute(
-                    """
-                    SELECT
-                        students.name,
-                        COUNT(attendance.id)
-                    FROM students
-                    LEFT JOIN attendance
-                    ON students.id =
-                       attendance.student_id
-                    AND strftime(
-                        '%Y',
-                        attendance.date
-                    ) = ?
-                    AND strftime(
-                        '%m',
-                        attendance.date
-                    ) = ?
-                    GROUP BY students.id
-                    ORDER BY students.name
-                    """,
-                    (
-                        str(year),
-                        f"{month:02d}"
+                # GET STUDENTS FOR TEACHER ANALYTICS
+
+                if teacher_db_id == 1:
+
+                    # Mr. Pavendra Gupta: ALL registered students
+
+                    cursor.execute(
+                        """
+                        SELECT
+                            s.id,
+                            s.name,
+                            COUNT(
+                                CASE
+                                    WHEN LOWER(TRIM(a.status)) = 'present'
+                                    THEN 1
+                                END
+                            ) AS present_count
+
+                        FROM students s
+
+                        LEFT JOIN attendance a
+                            ON s.id = a.student_id
+                            AND strftime('%Y', a.date) = ?
+                            AND strftime('%m', a.date) = ?
+
+                        GROUP BY s.id, s.name
+                        ORDER BY s.name
+                        """,
+                        (
+                            str(year),
+                            f"{month:02d}"
+                        )
                     )
-                )
+
+                else:
+
+                    # Other teachers: Only assigned students
+
+                    cursor.execute(
+                        """
+                        SELECT
+                            s.id,
+                            s.name,
+                            COUNT(
+                                CASE
+                                    WHEN LOWER(TRIM(a.status)) = 'present'
+                                    THEN 1
+                                END
+                            ) AS present_count
+
+                        FROM students s
+
+                        INNER JOIN teacher_student ts
+                            ON s.id = ts.student_id
+
+                        LEFT JOIN attendance a
+                            ON s.id = a.student_id
+                            AND strftime('%Y', a.date) = ?
+                            AND strftime('%m', a.date) = ?
+
+                        WHERE ts.teacher_id = ?
+
+                        GROUP BY s.id, s.name
+                        ORDER BY s.name
+                        """,
+                        (
+                            str(year),
+                            f"{month:02d}",
+                            teacher_db_id
+                        )
+                    )
 
                 analytics_records = cursor.fetchall()
 
@@ -3479,44 +3546,42 @@ else:
 
                 for record in analytics_records:
 
-                    name = record[0]
-                    present = record[1]
+                    student_id = record[0]
+                    name = record[1]
+                    present = record[2]
 
-                    percentage = (
-                        present /
-                        monthly_classes
-                    ) * 100
+                    if monthly_classes > 0:
+                        percentage = (
+                            present / monthly_classes
+                        ) * 100
+                    else:
+                        percentage = 0
 
-                    analytics_data.append(
-                        {
-                            "Student Name": name,
-                            "Attendance %": round(
-                                percentage,
-                                2
-                            )
-                        }
-                    )
+                    analytics_data.append({
+                        "Student ID": student_id,
+                        "Student Name": name,
+                        "Present Classes": present,
+                        "Total Classes": monthly_classes,
+                        "Attendance %": round(percentage, 2)
+                    })
 
                 analytics_df = pd.DataFrame(
-                    analytics_data
+                    analytics_data,
+                    columns=[
+                        "Student ID",
+                        "Student Name",
+                        "Present Classes",
+                        "Total Classes",
+                        "Attendance %"
+                    ]
                 )
 
+                st.write("---")
+
+                # ALWAYS SHOW STUDENT LIST
+                st.subheader("👨‍🎓 Student-wise Attendance")
+
                 if not analytics_df.empty:
-
-                    chart_data = analytics_df[
-                        [
-                            "Student Name",
-                            "Attendance %"
-                        ]
-                    ].set_index(
-                        "Student Name"
-                    )
-
-
-                    st.bar_chart(
-                        chart_data
-                    )
-
 
                     st.dataframe(
                         analytics_df,
@@ -3524,36 +3589,50 @@ else:
                         hide_index=True
                     )
 
+                    # ATTENDANCE CHART
+                    st.subheader("📊 Attendance Percentage Chart")
+
+                    chart_data = analytics_df[
+                        ["Student Name", "Attendance %"]
+                    ].set_index("Student Name")
+
+                    st.bar_chart(
+                        chart_data,
+                        use_container_width=True
+                    )
+
+                    if analytics_df["Present Classes"].sum() == 0:
+                        st.info(
+                            "No Present attendance records "
+                            "for the selected month. "
+                            "Students are still displayed above."
+                        )
+
                 else:
 
                     st.info(
-                        "No analytics data available."
+                        "No students are assigned to this teacher yet."
                     )
 
             # =================================================
             # EXPORT
             # =================================================
 
-            elif teacher_menu == "ðŸ“¥ Export":
+            elif teacher_menu == "📈 Export":
 
                 st.subheader(
-                    "ðŸ“¥ Export Attendance"
+                    "📈 Export Attendance"
                 )
 
                 st.write("---")
 
-                # =================================================
-                # DATE RANGE
-                # =================================================
-
                 st.subheader(
-                    "ðŸ“… Select Date Range"
+                    "📅 Select Date Range"
                 )
 
                 col1, col2 = st.columns(2)
 
                 with col1:
-
                     start_date = st.date_input(
                         "Start Date",
                         datetime.now().date(),
@@ -3561,21 +3640,16 @@ else:
                     )
 
                 with col2:
-
                     end_date = st.date_input(
                         "End Date",
                         datetime.now().date(),
                         key="export_end_date"
                     )
 
-                # =================================================
-                # VALIDATION
-                # =================================================
-
                 if start_date > end_date:
 
                     st.error(
-                        "âŒ Start Date cannot be after End Date."
+                        "❌ Start Date cannot be after End Date."
                     )
 
                 else:
@@ -3588,14 +3662,16 @@ else:
                         "%Y-%m-%d"
                     )
 
-                    # =================================================
-                    # GET ATTENDANCE
-                    # =================================================
+                    # -----------------------------------------
+                    # GET TEACHER-SPECIFIC ATTENDANCE
+                    # -----------------------------------------
 
                     cursor.execute(
                         """
                         SELECT
+                            students.id,
                             students.name,
+                            students.email,
                             attendance.date,
                             attendance.time,
                             attendance.status,
@@ -3605,17 +3681,20 @@ else:
                         FROM attendance
 
                         JOIN students
-                        ON students.id =
-                        attendance.student_id
+                            ON students.id = attendance.student_id
 
-                        WHERE attendance.date
-                        BETWEEN ? AND ?
+                        JOIN teacher_student
+                            ON teacher_student.student_id = students.id
+
+                        WHERE teacher_student.teacher_id = ?
+                        AND attendance.date BETWEEN ? AND ?
 
                         ORDER BY
                             attendance.date DESC,
                             attendance.time DESC
                         """,
                         (
+                            teacher_db_id,
                             start_date_string,
                             end_date_string
                         )
@@ -3623,16 +3702,14 @@ else:
 
                     records = cursor.fetchall()
 
-                    # =================================================
-                    # CREATE DATAFRAME
-                    # =================================================
-
                     if records:
 
                         export_df = pd.DataFrame(
                             records,
                             columns=[
+                                "Student ID",
                                 "Student Name",
+                                "Email",
                                 "Date",
                                 "Time",
                                 "Status",
@@ -3642,18 +3719,14 @@ else:
                             ]
                         )
 
-                        # =================================================
-                        # PREVIEW
-                        # =================================================
-
                         st.write("---")
 
                         st.subheader(
-                            "ðŸ“Š Export Preview"
+                            "📊 Export Preview"
                         )
 
                         st.info(
-                            f"Total Records: **{len(export_df)}**"
+                            f"Total Records: {len(export_df)}"
                         )
 
                         st.dataframe(
@@ -3662,17 +3735,28 @@ else:
                             hide_index=True
                         )
 
-                        # =================================================
+                        # -----------------------------------------
                         # CSV DOWNLOAD
-                        # =================================================
+                        # -----------------------------------------
 
-                        csv = export_df.to_csv(
+                        csv_data = export_df.to_csv(
                             index=False
-                        ).encode("utf-8")
+                        ).encode("utf-8-sig")
 
-                        # =================================================
+                        st.download_button(
+                            label="⬇️ Download Attendance CSV",
+                            data=csv_data,
+                            file_name=(
+                                f"attendance_{start_date_string}_"
+                                f"to_{end_date_string}.csv"
+                            ),
+                            mime="text/csv",
+                            key="teacher_download_csv"
+                        )
+
+                        # -----------------------------------------
                         # EXCEL DOWNLOAD
-                        # =================================================
+                        # -----------------------------------------
 
                         excel_buffer = BytesIO()
 
@@ -3688,67 +3772,38 @@ else:
                             )
 
                         excel_data = excel_buffer.getvalue()
-                        st.download_button(
-                            label="â¬‡ï¸ Download Attendance CSV",
-                            data=csv,
-                            file_name=(
-                                f"attendance_"
-                                f"{start_date_string}_"
-                                f"to_"
-                                f"{end_date_string}.csv"
-                            ),
-                            mime="text/csv",
-                            key="download_csv"
-                        )
 
                         st.download_button(
-                            label="ðŸ“Š Download Attendance Excel",
+                            label="📊 Download Attendance Excel",
                             data=excel_data,
                             file_name=(
-                                f"attendance_"
-                                f"{start_date_string}_"
-                                f"to_"
-                                f"{end_date_string}.xlsx"
+                                f"attendance_{start_date_string}_"
+                                f"to_{end_date_string}.xlsx"
                             ),
                             mime=(
                                 "application/vnd.openxmlformats-officedocument."
                                 "spreadsheetml.sheet"
                             ),
-                            key="download_excel"
+                            key="teacher_download_excel"
                         )
 
                     else:
 
                         st.info(
                             "No attendance records found "
-                            "for the selected date range."
+                            "for your assigned students in this date range."
                         )
+
 
         except sqlite3.Error as e:
 
             st.error(
-                f"âŒ Database Error: {e}"
+                f"❌ Database Error: {e}"
             )
 
         finally:
 
             conn.close()
-
-        # # =================================================
-        # # TEACHER LOGOUT
-        # # =================================================
-
-        # st.write("---")
-
-        # if st.button(
-        #     "ðŸšª Teacher Logout",
-        #     key="teacher_logout"
-        # ):
-        #     st.session_state.teacher_logged_in = False
-        #     st.session_state.teacher_id = None
-        #     st.session_state.teacher_name = ""
-
-        #     st.rerun()
 
     # =====================================================
     # TEACHER DASHBOARD WITHOUT LOGIN
@@ -3757,9 +3812,9 @@ else:
     elif choice == "Teacher Dashboard":
 
         st.warning(
-            "ðŸ”’ Please log in first to access the Teacher Dashboard."
+            "🔒 Please log in first to access the Teacher Dashboard."
         )
 
         st.info(
-            "Select 'Teacher Login' from the Sidebar Menu to log in."
+            "🔒 Select 'Teacher Login' from the Sidebar Menu to log in."
         )

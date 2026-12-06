@@ -328,6 +328,24 @@ def create_database():
         """)
 
         # =================================================
+        # TEACHER-WISE MONTHLY CLASS SCHEDULE
+        # =================================================
+
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS teacher_class_schedule (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                teacher_db_id INTEGER NOT NULL,
+                year INTEGER NOT NULL,
+                month INTEGER NOT NULL,
+                total_classes INTEGER NOT NULL DEFAULT 30,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                UNIQUE(teacher_db_id, year, month),
+                FOREIGN KEY (teacher_db_id) REFERENCES teachers(id)
+            )
+        """)
+
+        # =================================================
         # ADD CLASS CLOSED COLUMN IF NOT EXISTS
         # =================================================
 
@@ -583,6 +601,86 @@ def save_total_classes(year, month, total_classes):
 
     finally:
 
+        conn.close()
+
+
+# =========================================================
+# GET TEACHER-WISE MONTHLY TOTAL CLASSES
+# =========================================================
+
+def get_teacher_total_classes(teacher_db_id, year, month):
+
+    conn = get_connection()
+
+    try:
+        cursor = conn.cursor()
+
+        cursor.execute(
+            """
+            SELECT total_classes
+            FROM teacher_class_schedule
+            WHERE teacher_db_id = ?
+            AND year = ?
+            AND month = ?
+            """,
+            (int(teacher_db_id), int(year), int(month))
+        )
+
+        record = cursor.fetchone()
+
+        if record:
+            return int(record["total_classes"])
+
+        return DEFAULT_TOTAL_CLASSES
+
+    finally:
+        conn.close()
+
+
+# =========================================================
+# SAVE TEACHER-WISE MONTHLY TOTAL CLASSES
+# =========================================================
+
+def save_teacher_total_classes(
+    teacher_db_id, year, month, total_classes
+):
+
+    conn = get_connection()
+
+    try:
+        cursor = conn.cursor()
+
+        cursor.execute(
+            """
+            INSERT INTO teacher_class_schedule
+            (
+                teacher_db_id,
+                year,
+                month,
+                total_classes
+            )
+            VALUES (?, ?, ?, ?)
+
+            ON CONFLICT(teacher_db_id, year, month)
+            DO UPDATE SET
+                total_classes = excluded.total_classes,
+                updated_at = CURRENT_TIMESTAMP
+            """,
+            (
+                int(teacher_db_id),
+                int(year),
+                int(month),
+                int(total_classes)
+            )
+        )
+
+        conn.commit()
+
+    except Exception:
+        conn.rollback()
+        raise
+
+    finally:
         conn.close()
 
 
