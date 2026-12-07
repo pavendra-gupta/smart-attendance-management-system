@@ -1,30 +1,34 @@
 import streamlit as st
-import sqlite3
-import os
 import pandas as pd
 from datetime import datetime
+from database import get_connection
 
+def get_dataframe(conn, query, params=None):
 
-# =========================================================
-# DATABASE
-# =========================================================
+    cursor = conn.cursor()
 
-BASE_DIR = os.path.dirname(
-    os.path.abspath(__file__)
-)
+    try:
 
-DB_PATH = os.path.join(
-    BASE_DIR,
-    "students.db"
-)
+        cursor.execute(
+            query,
+            params or ()
+        )
 
+        columns = [
+            column.name
+            for column in cursor.description
+        ]
 
-def get_connection():
-    return sqlite3.connect(
-        DB_PATH,
-        check_same_thread=False
-    )
+        rows = cursor.fetchall()
 
+        return pd.DataFrame(
+            [dict(row) for row in rows],
+            columns=columns
+        )
+
+    finally:
+
+        cursor.close()
 
 # =========================================================
 # TEACHER LOGOUT
@@ -279,7 +283,7 @@ def show_teacher_dashboard(
             """
             SELECT COUNT(*)
             FROM teacher_student
-            WHERE teacher_id = ?
+            WHERE teacher_id = %s
             """,
             (teacher_db_id,)
         )
@@ -300,8 +304,8 @@ def show_teacher_dashboard(
             FROM attendance a
             INNER JOIN teacher_student ts
                 ON a.student_id = ts.student_id
-            WHERE ts.teacher_id = ?
-            AND a.date = ?
+            WHERE ts.teacher_id = %s
+            AND a.date = %s
             """,
             (
                 teacher_db_id,
@@ -321,7 +325,7 @@ def show_teacher_dashboard(
             FROM attendance a
             INNER JOIN teacher_student ts
                 ON a.student_id = ts.student_id
-            WHERE ts.teacher_id = ?
+            WHERE ts.teacher_id = %s
             """,
             (teacher_db_id,)
         )
@@ -421,8 +425,8 @@ def show_teacher_dashboard(
                 ON a.student_id = s.id
             INNER JOIN teacher_student ts
                 ON s.id = ts.student_id
-            WHERE ts.teacher_id = ?
-            AND a.date = ?
+            WHERE ts.teacher_id = %s
+            AND a.date = %s
             ORDER BY a.time DESC
             """,
             (
@@ -518,14 +522,14 @@ def show_my_students(
             FROM students s
             INNER JOIN teacher_student ts
                 ON s.id = ts.student_id
-            WHERE ts.teacher_id = ?
+            WHERE ts.teacher_id = %s
             ORDER BY s.name
         """
 
-        df = pd.read_sql_query(
-            query,
+        df = get_dataframe(
             conn,
-            params=(teacher_db_id,)
+            query,
+            (teacher_db_id,)
         )
 
         if df.empty:
@@ -582,14 +586,14 @@ def show_attendance_management(
                 ON a.student_id = s.id
             INNER JOIN teacher_student ts
                 ON s.id = ts.student_id
-            WHERE ts.teacher_id = ?
+            WHERE ts.teacher_id = %s
             ORDER BY a.date DESC, a.time DESC
         """
 
-        df = pd.read_sql_query(
-            query,
+        df = get_dataframe(
             conn,
-            params=(teacher_db_id,)
+            query,
+            (teacher_db_id,)
         )
 
         if df.empty:
@@ -663,15 +667,15 @@ def show_reports(
                 ON s.id = ts.student_id
             LEFT JOIN attendance a
                 ON s.id = a.student_id
-            WHERE ts.teacher_id = ?
+            WHERE ts.teacher_id = %s
             GROUP BY s.id, s.name
             ORDER BY s.name
         """
 
-        df = pd.read_sql_query(
-            query,
+        df = get_dataframe(
             conn,
-            params=(teacher_db_id,)
+            query,
+            (teacher_db_id,)
         )
 
         if df.empty:
@@ -724,15 +728,15 @@ def show_analytics(
                 ON s.id = ts.student_id
             LEFT JOIN attendance a
                 ON s.id = a.student_id
-            WHERE ts.teacher_id = ?
+            WHERE ts.teacher_id = %s
             GROUP BY s.id, s.name
             ORDER BY attendance_count DESC
         """
 
-        df = pd.read_sql_query(
-            query,
+        df = get_dataframe(
             conn,
-            params=(teacher_db_id,)
+            query,
+            (teacher_db_id,)
         )
 
         if df.empty:
@@ -790,14 +794,14 @@ def show_export(
                 ON a.student_id = s.id
             INNER JOIN teacher_student ts
                 ON s.id = ts.student_id
-            WHERE ts.teacher_id = ?
+            WHERE ts.teacher_id = %s
             ORDER BY a.date DESC, a.time DESC
         """
 
-        df = pd.read_sql_query(
-            query,
+        df = get_dataframe(
             conn,
-            params=(teacher_db_id,)
+            query,
+            (teacher_db_id,)
         )
 
         if df.empty:

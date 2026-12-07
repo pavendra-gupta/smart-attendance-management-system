@@ -5,7 +5,7 @@
 
 
 import streamlit as st
-import sqlite3
+import psycopg
 import os
 import pandas as pd
 
@@ -227,8 +227,7 @@ def app_admin_dashboard():
 
             total_classes = cursor.fetchone()[0]
 
-        except sqlite3.Error as e:
-
+        except psycopg.Error as e:
             st.error(
                 f"❌ Database Error: {e}"
             )
@@ -280,55 +279,12 @@ def app_admin_dashboard():
 
         attendance_management()
 
-
 # =========================================================
 # DATABASE
 # =========================================================
 
-BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-DB_NAME = os.path.join(BASE_DIR, "students.db")
-
 create_database()
 
-def get_connection():
-    """Create a new database connection."""
-    return sqlite3.connect(DB_NAME)
-
-# =========================================================
-# GET TOTAL CLASSES FOR A MONTH
-# =========================================================
-
-def get_total_classes(year, month):
-
-    conn = get_connection()
-
-    try:
-
-        cursor = conn.cursor()
-
-        cursor.execute(
-            """
-            SELECT total_classes
-            FROM class_schedule
-            WHERE year = ?
-            AND month = ?
-            """,
-            (
-                year,
-                month
-            )
-        )
-
-        record = cursor.fetchone()
-
-        if record:
-            return record[0]
-
-        return DEFAULT_TOTAL_CLASSES
-
-    finally:
-
-        conn.close()
 
 # =========================================================
 # PAGE CONFIGURATION
@@ -555,14 +511,14 @@ if st.session_state.logged_in:
                             """
                             SELECT id
                             FROM face_profiles
-                            WHERE student_id = ?
+                            WHERE student_id = %s
                             """,
                             (st.session_state.user_id,)
                         )
 
                         face_profile = face_cursor.fetchone()
 
-                    except sqlite3.Error as e:
+                    except psycopg.Error as e:
 
                         st.error(f"Face profile database error: {e}")
                         face_profile = None
@@ -687,9 +643,9 @@ if st.session_state.logged_in:
                                                 """
                                                 INSERT INTO class_control
                                                 (id, attendance_open)
-                                                VALUES (?, ?)
+                                                VALUES (%s, %s)
                                                 """,
-                                                (1, 1)
+                                                (1, True)
                                             )
 
                                             conn.commit()
@@ -718,8 +674,8 @@ if st.session_state.logged_in:
                                                 """
                                                 SELECT id
                                                 FROM attendance
-                                                WHERE student_id = ?
-                                                AND date = ?
+                                                WHERE student_id = %s
+                                                AND date = %s
                                                 """,
                                                 (
                                                     st.session_state.user_id,
@@ -751,7 +707,7 @@ if st.session_state.logged_in:
                                                         longitude,
                                                         distance
                                                     )
-                                                    VALUES (?, ?, ?, ?, ?, ?, ?)
+                                                    VALUES (%s, %s, %s, %s, %s, %s, %s)
                                                     """,
                                                     (
                                                         st.session_state.user_id,
@@ -782,7 +738,7 @@ if st.session_state.logged_in:
                                                     f"Face Similarity: {similarity:.4f}"
                                                 )
 
-                                    except sqlite3.Error as e:
+                                    except psycopg.Error as e:
 
                                         conn.rollback()
 
@@ -826,7 +782,7 @@ if st.session_state.logged_in:
                     longitude,
                     distance
                 FROM attendance
-                WHERE student_id = ?
+                WHERE student_id = %s
                 ORDER BY id DESC
                 """,
                 (st.session_state.user_id,)
@@ -834,7 +790,7 @@ if st.session_state.logged_in:
 
             records = cursor.fetchall()
 
-        except sqlite3.Error as e:
+        except psycopg.Error as e:
 
             st.error(
                 f"❌ Database Error: {e}"
@@ -975,7 +931,7 @@ else:
                         """
                         INSERT INTO students
                         (name, email, password)
-                        VALUES (?, ?, ?)
+                        VALUES (%s, %s, %s)
                         """,
                         (
                             name.strip(),
@@ -990,17 +946,23 @@ else:
                         "☑️ Registration Successful!"
                     )
 
-                except sqlite3.IntegrityError:
+                except psycopg.errors.UniqueViolation as e:
+
+                    conn.rollback()
 
                     st.error(
-                        "This email is already registered."
+                        f"Constraint Name: {e.diag.constraint_name}"
                     )
-
-                except sqlite3.Error as e:
 
                     st.error(
-                        f"❌ Database Error: {e}"
+                        f"Database Details: {e}"
                     )
+
+                except psycopg.Error as e:
+
+                    conn.rollback()
+                    st.error(f"❌ Database Error: {e}")
+                    
 
                 finally:
 
@@ -1042,8 +1004,8 @@ else:
                     """
                     SELECT id, name
                     FROM students
-                    WHERE LOWER(TRIM(email)) = ?
-                    AND password = ?
+                    WHERE LOWER(TRIM(email)) = %s
+                    AND password = %s
                     """,
                     (
                         email.strip().lower(),
@@ -1053,7 +1015,7 @@ else:
 
                 user = cursor.fetchone()
 
-            except sqlite3.Error as e:
+            except psycopg.Error as e:
 
                 st.error(
                     f"❌ Database Error: {e}"
@@ -1237,7 +1199,7 @@ else:
                     """
                     SELECT COUNT(*)
                     FROM attendance
-                    WHERE date = ?
+                    WHERE date = %s
                     AND status = 'Present'
                     """,
                     (today,)
@@ -1337,7 +1299,7 @@ else:
                     FROM attendance
                     JOIN students
                     ON students.id = attendance.student_id
-                    WHERE attendance.date = ?
+                    WHERE attendance.date = %s
                     ORDER BY attendance.id DESC
                     """,
                     (today,)
@@ -1407,7 +1369,7 @@ else:
                             name,
                             email
                         FROM students
-                        WHERE LOWER(name) LIKE ?
+                        WHERE LOWER(name) LIKE %s
                         ORDER BY name
                         """,
                         (
@@ -1518,8 +1480,8 @@ else:
                             """
                             SELECT 1
                             FROM teacher_student
-                            WHERE teacher_id = ?
-                            AND student_id = ?
+                            WHERE teacher_id = %s
+                            AND student_id = %s
                             """,
                             (
                                 teacher_db_id,
@@ -1535,7 +1497,7 @@ else:
                                 """
                                 INSERT INTO teacher_student
                                 (teacher_id, student_id)
-                                VALUES (?, ?)
+                                VALUES (%s, %s)
                                 """,
                                 (
                                     teacher_db_id,
@@ -1619,7 +1581,7 @@ else:
                             """
                             SELECT name, email
                             FROM students
-                            WHERE id = ?
+                            WHERE id = %s
                             """,
                             (selected_edit_student_id,)
                         )
@@ -1669,9 +1631,9 @@ else:
                                         cursor.execute(
                                             """
                                             UPDATE students
-                                            SET name = ?,
-                                                email = ?
-                                            WHERE id = ?
+                                            SET name = %s,
+                                                email = %s
+                                            WHERE id = %s
                                             """,
                                             (
                                                 new_name,
@@ -1688,14 +1650,16 @@ else:
 
                                         st.rerun()
 
-                                    except sqlite3.IntegrityError:
+                                    except psycopg.errors.UniqueViolation:
+
+                                        conn.rollback()
 
                                         st.error(
                                             "❌ This email is already registered "
                                             "with another student."
                                         )
 
-                                    except sqlite3.Error as e:
+                                    except psycopg.Error as e:
 
                                         conn.rollback()
 
@@ -1744,7 +1708,7 @@ else:
                                 name,
                                 email
                             FROM students
-                            WHERE id = ?
+                            WHERE id = %s
                             """,
                             (selected_profile_student_id,)
                         )
@@ -1802,14 +1766,14 @@ else:
                                 """
                                 SELECT COUNT(*)
                                 FROM attendance
-                                WHERE student_id = ?
-                                AND strftime('%Y', date) = ?
-                                AND strftime('%m', date) = ?
+                                WHERE student_id = %s
+                                AND EXTRACT(YEAR FROM date) = %s
+                                AND EXTRACT(MONTH FROM date) = %s
                                 """,
                                 (
                                     student_id,
-                                    str(current_year),
-                                    f"{current_month:02d}"
+                                    current_year,
+                                    current_month
                                 )
                             )
 
@@ -1889,7 +1853,7 @@ else:
                                     longitude,
                                     distance
                                 FROM attendance
-                                WHERE student_id = ?
+                                WHERE student_id = %s
                                 ORDER BY id DESC
                                 """,
                                 (student_id,)
@@ -1974,7 +1938,7 @@ else:
                         """
                         SELECT name
                         FROM students
-                        WHERE id = ?
+                        WHERE id = %s
                         """,
                         (selected_face_student_id,)
                     )
@@ -2002,7 +1966,7 @@ else:
                                 model_name,
                                 created_at
                             FROM face_profiles
-                            WHERE student_id = ?
+                            WHERE student_id = %s
                             """,
                             (selected_face_student_id,)
                         )
@@ -2182,7 +2146,7 @@ else:
                                 cursor.execute(
                                     """
                                     DELETE FROM attendance
-                                    WHERE student_id = ?
+                                    WHERE student_id = %s
                                     """,
                                     (selected_student_id,)
                                 )
@@ -2197,7 +2161,7 @@ else:
                                 cursor.execute(
                                     """
                                     DELETE FROM students
-                                    WHERE id = ?
+                                    WHERE id = %s
                                     """,
                                     (selected_student_id,)
                                 )
@@ -2219,7 +2183,7 @@ else:
                                     """
                                     SELECT COUNT(*)
                                     FROM students
-                                    WHERE id = ?
+                                    WHERE id = %s
                                     """,
                                     (selected_student_id,)
                                 )
@@ -2231,7 +2195,7 @@ else:
                                     """
                                     SELECT COUNT(*)
                                     FROM attendance
-                                    WHERE student_id = ?
+                                    WHERE student_id = %s
                                     """,
                                     (selected_student_id,)
                                 )
@@ -2267,7 +2231,7 @@ else:
                                         "❌ Student deletion could not be verified."
                                     )
 
-                            except sqlite3.Error as e:
+                            except psycopg.Error as e:
 
                                 conn.rollback()
 
@@ -2307,7 +2271,7 @@ else:
                                         """
                                         SELECT name, email
                                         FROM students
-                                        WHERE id = ?
+                                        WHERE id = %s
                                         """,
                                         (selected_edit_student_id,)
                                     )
@@ -2375,10 +2339,10 @@ else:
                                                                 """
                                                                 UPDATE students
                                                                 SET
-                                                                    name = ?,
-                                                                    email = ?,
-                                                                    password = ?
-                                                                WHERE id = ?
+                                                                    name = %s,
+                                                                    email = %s,
+                                                                    password = %s
+                                                                WHERE id = %s
                                                                 """,
                                                                 (
                                                                     new_name,
@@ -2394,9 +2358,9 @@ else:
                                                                 """
                                                                 UPDATE students
                                                                 SET
-                                                                    name = ?,
-                                                                    email = ?
-                                                                WHERE id = ?
+                                                                    name = %s,
+                                                                    email = %s
+                                                                WHERE id = %s
                                                                 """,
                                                                 (
                                                                     new_name,
@@ -2413,8 +2377,7 @@ else:
 
                                                         st.rerun()
 
-                                                    except sqlite3.IntegrityError:
-
+                                                    except psycopg.errors.UniqueViolation as e:
                                                         conn.rollback()
 
                                                         st.error(
@@ -2422,7 +2385,7 @@ else:
                                                             "with another student."
                                                         )
 
-                                                    except sqlite3.Error as e:
+                                                    except psycopg.Error as e:
 
                                                         conn.rollback()
 
@@ -2438,8 +2401,7 @@ else:
 
                                 st.rerun()
 
-
-                            except sqlite3.Error as e:
+                            except psycopg.Error as e:
 
                                 conn.rollback()
 
@@ -2493,7 +2455,7 @@ else:
                     JOIN students
                     ON students.id =
                        attendance.student_id
-                    WHERE attendance.date = ?
+                    WHERE attendance.date = %s
                     ORDER BY attendance.id DESC
                     """,
                     (today,)
@@ -2569,7 +2531,7 @@ else:
                     JOIN students
                     ON students.id =
                        attendance.student_id
-                    WHERE attendance.date = ?
+                    WHERE attendance.date = %s
                     ORDER BY attendance.id DESC
                     """,
                     (
@@ -2677,7 +2639,7 @@ else:
                 if filter_student.strip():
 
                     query += """
-                        AND students.name LIKE ?
+                        AND students.name ILIKE %s
                     """
 
                     query_params.append(
@@ -2695,7 +2657,7 @@ else:
                     )
 
                     query += """
-                        AND attendance.date = ?
+                        AND attendance.date = %s
                     """
 
                     query_params.append(
@@ -2709,7 +2671,7 @@ else:
                 if filter_status != "All":
 
                     query += """
-                        AND attendance.status = ?
+                        AND attendance.status = %s
                     """
 
                     query_params.append(
@@ -2848,16 +2810,16 @@ else:
                             attendance.longitude,
                             attendance.distance
                         FROM attendance
-                        WHERE attendance.student_id = ?
-                        AND strftime('%Y', attendance.date) = ?
-                        AND strftime('%m', attendance.date) = ?
+                        WHERE attendance.student_id = %s
+                        AND EXTRACT(YEAR FROM attendance.date) = %s
+                        AND EXTRACT(MONTH FROM attendance.date) = %s
                         ORDER BY attendance.date DESC,
                                 attendance.time DESC
                         """,
                         (
                             selected_student_id,
-                            str(selected_year),
-                            f"{selected_month:02d}"
+                            selected_year,
+                            selected_month
                         )
                     )
 
@@ -2935,18 +2897,18 @@ else:
 
                         cursor.execute(
                             """
-                            SELECT COUNT(*)
-                            FROM attendance
-                            WHERE student_id = ?
-                            AND strftime('%Y', date) = ?
-                            AND strftime('%m', date) = ?
-                            AND status = 'Present'
+                                SELECT COUNT(*)
+                                FROM attendance
+                                WHERE student_id = %s
+                                AND EXTRACT(YEAR FROM date) = %s
+                                AND EXTRACT(MONTH FROM date) = %s
+                                AND status = 'Present'
                             """,
-                            (
-                                selected_student_id,
-                                str(selected_year),
-                                f"{selected_month:02d}"
-                            )
+                                (
+                                    selected_student_id,
+                                    selected_year,
+                                    selected_month
+                                )
                         )
 
                         monthly_present = cursor.fetchone()[0]
@@ -3097,7 +3059,7 @@ else:
                     FROM students s
                     INNER JOIN teacher_student ts
                         ON s.id = ts.student_id
-                    WHERE ts.teacher_id = ?
+                    WHERE ts.teacher_id = %s
                     ORDER BY s.name
                     """,
                     (teacher_db_id,)
@@ -3121,15 +3083,15 @@ else:
                         """
                         SELECT COUNT(*)
                         FROM attendance
-                        WHERE student_id = ?
-                        AND strftime('%Y', date) = ?
-                        AND strftime('%m', date) = ?
+                        WHERE student_id = %s
+                        AND EXTRACT(YEAR FROM date) = %s
+                        AND EXTRACT(MONTH FROM date) = %s
                         AND status = 'Present'
                         """,
                         (
                             student_db_id,
                             str(report_year),
-                            f"{report_month:02d}"
+                            f"{report_month}"
                         )
                     )
 
@@ -3490,15 +3452,15 @@ else:
 
                         LEFT JOIN attendance a
                             ON s.id = a.student_id
-                            AND strftime('%Y', a.date) = ?
-                            AND strftime('%m', a.date) = ?
+                            AND EXTRACT(YEAR FROM a.date) = %s
+                            AND EXTRACT(MONTH FROM a.date) = %s
 
                         GROUP BY s.id, s.name
                         ORDER BY s.name
                         """,
                         (
-                            str(year),
-                            f"{month:02d}"
+                            int(year),
+                            int(month)
                         )
                     )
 
@@ -3525,17 +3487,17 @@ else:
 
                         LEFT JOIN attendance a
                             ON s.id = a.student_id
-                            AND strftime('%Y', a.date) = ?
-                            AND strftime('%m', a.date) = ?
+                            AND EXTRACT(YEAR FROM a.date) = %s
+                            AND EXTRACT(MONTH FROM a.date) = %s
 
-                        WHERE ts.teacher_id = ?
+                            WHERE ts.teacher_id = %s
 
                         GROUP BY s.id, s.name
                         ORDER BY s.name
                         """,
                         (
-                            str(year),
-                            f"{month:02d}",
+                            int(year),
+                            int(month),
                             teacher_db_id
                         )
                     )
@@ -3686,8 +3648,8 @@ else:
                         JOIN teacher_student
                             ON teacher_student.student_id = students.id
 
-                        WHERE teacher_student.teacher_id = ?
-                        AND attendance.date BETWEEN ? AND ?
+                        WHERE teacher_student.teacher_id = %s
+                        AND attendance.date BETWEEN %s AND %s
 
                         ORDER BY
                             attendance.date DESC,
@@ -3795,7 +3757,7 @@ else:
                         )
 
 
-        except sqlite3.Error as e:
+        except psycopg.Error as e:
 
             st.error(
                 f"❌ Database Error: {e}"

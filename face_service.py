@@ -1,7 +1,7 @@
 import cv2
-import sqlite3
 import os
 import numpy as np
+from database import get_connection
 
 
 # =========================================================
@@ -21,23 +21,6 @@ SFACE_MODEL = os.path.join(
     "models",
     "face_recognition_sface_2021dec.onnx"
 )
-
-
-# =========================================================
-# DATABASE
-# =========================================================
-
-DB_NAME = os.path.join(
-    BASE_DIR,
-    "students.db"
-)
-
-
-def get_connection():
-
-    conn = sqlite3.connect(DB_NAME)
-
-    return conn
 
 
 # =========================================================
@@ -259,16 +242,16 @@ def save_face_embedding(
                 face_embedding,
                 model_name
             )
-            VALUES (?, ?, ?)
+            VALUES (%s, %s, %s)
+            ON CONFLICT (student_id)
 
-            ON CONFLICT(student_id)
             DO UPDATE SET
                 face_embedding = excluded.face_embedding,
                 model_name = excluded.model_name,
                 updated_at = CURRENT_TIMESTAMP
             """,
             (
-                str(student_id),
+                int(student_id),
                 embedding_bytes,
                 model_name
             )

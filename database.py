@@ -1,4 +1,6 @@
-import sqlite3
+
+import streamlit as st
+import psycopg
 import os
 
 
@@ -7,626 +9,212 @@ import os
 # =========================================================
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-DB_NAME = os.path.join(BASE_DIR, "students.db")
-
 DEFAULT_TOTAL_CLASSES = 30
+SCHEMA_NAME = "sams_app"
+
+EXPECTED_TABLES = {
+    "admins",
+    "attendance",
+    "class_control",
+    "class_schedule",
+    "face_profiles",
+    "students",
+    "teacher_class_schedule",
+    "teacher_student",
+    "teachers",
+}
 
 
 # =========================================================
-# DATABASE CONNECTION
+# HYBRID ROW: SUPPORTS row[0] AND row["column"]
+# =========================================================
+
+class HybridRow(dict):
+
+    def __init__(self, columns, values):
+        super().__init__(zip(columns, values))
+        self._values = tuple(values)
+
+    def __getitem__(self, key):
+        if isinstance(key, int):
+            return self._values[key]
+        return super().__getitem__(key)
+
+
+def hybrid_row_factory(cursor):
+    columns = [
+        column.name for column in (cursor.description or ())
+    ]
+    return lambda values: HybridRow(columns, values)
+
+
+# =========================================================
+# POSTGRESQL CONNECTION
 # =========================================================
 
 def get_connection():
 
-    conn = sqlite3.connect(DB_NAME)
+    conn = psycopg.connect(
+        st.secrets["database"]["conninfo"],
+        row_factory=hybrid_row_factory,
+        sslmode="require"
+    )
 
-    conn.row_factory = sqlite3.Row
-
-    # Enable foreign key support
-    conn.execute("PRAGMA foreign_keys = ON")
+    conn.execute("SET search_path TO sams_app")
 
     return conn
 
 
 # =========================================================
-# CREATE DATABASE
+# VERIFY EXISTING CLOUD DATABASE
 # =========================================================
 
 def create_database():
 
     conn = get_connection()
-    cursor = conn.cursor()
 
     try:
-
-        # =================================================
-        # STUDENTS TABLE
-        # =================================================
+        cursor = conn.cursor()
 
         cursor.execute("""
-            CREATE TABLE IF NOT EXISTS students (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
+            SELECT table_name
+            FROM information_schema.tables
+            WHERE table_schema = %s
+              AND table_type = 'BASE TABLE'
+        """, (SCHEMA_NAME,))
 
-                student_id TEXT UNIQUE NOT NULL,
+        existing_tables = {
+            row["table_name"] for row in cursor.fetchall()
+        }
 
-                name TEXT NOT NULL,
+        missing_tables = EXPECTED_TABLES - existing_tables
 
-                email TEXT,
-
-                password TEXT NOT NULL,
-
-                course TEXT,
-
-                semester TEXT,
-
-                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        if missing_tables:
+            raise RuntimeError(
+                "Required SAMS tables missing from Supabase: "
+                + ", ".join(sorted(missing_tables))
             )
-        """)
-
-        # =================================================
-        # STUDENTS TABLE MIGRATION
-        # =================================================
-
-        cursor.execute("PRAGMA table_info(students)")
-
-        student_columns = [
-            column["name"]
-            for column in cursor.fetchall()
-        ]
-
-        # -------------------------------------------------
-        # Add student_id if old database does not have it
-        # -------------------------------------------------
-
-        if "student_id" not in student_columns:
-
-            cursor.execute("""
-                ALTER TABLE students
-                ADD COLUMN student_id TEXT
-            """)
-
-        # -------------------------------------------------
-        # Add course
-        # -------------------------------------------------
-
-        if "course" not in student_columns:
-
-            cursor.execute("""
-                ALTER TABLE students
-                ADD COLUMN course TEXT
-            """)
-
-        # -------------------------------------------------
-        # Add semester
-        # -------------------------------------------------
-
-        if "semester" not in student_columns:
-
-            cursor.execute("""
-                ALTER TABLE students
-                ADD COLUMN semester TEXT
-            """)
-
-        # -------------------------------------------------
-        # Add created_at
-        # -------------------------------------------------
-
-        if "created_at" not in student_columns:
-
-            cursor.execute("""
-                ALTER TABLE students
-                ADD COLUMN created_at TIMESTAMP
-            """)
-
-        # =================================================
-        # FIX OLD STUDENT RECORDS
-        # =================================================
-        #
-        # IMPORTANT:
-        #
-        # Existing attendance / face records may already
-        # contain the internal student database ID.
-        #
-        # Therefore we use the existing students.id as the
-        # legacy student_id instead of randomly generating
-        # a new ID.
-        #
-        # Example:
-        #
-        # id = 3
-        # student_id = "3"
-        #
-        # This prevents existing attendance references
-        # from becoming disconnected.
-        #
-        # =================================================
-
-        cursor.execute("""
-            SELECT id
-            FROM students
-            WHERE student_id IS NULL
-               OR TRIM(student_id) = ''
-        """)
-
-        students_without_id = cursor.fetchall()
-
-        for student in students_without_id:
-
-            student_db_id = student["id"]
-
-            cursor.execute("""
-                UPDATE students
-                SET student_id = ?
-                WHERE id = ?
-            """, (
-                str(student_db_id),
-                student_db_id
-            ))
-
-        # =================================================
-        # FIX OLD REGISTERED DATE
-        # =================================================
-
-        cursor.execute("""
-            UPDATE students
-            SET created_at = CURRENT_TIMESTAMP
-            WHERE created_at IS NULL
-               OR TRIM(created_at) = ''
-        """)
 
         conn.commit()
-
-
-        # =================================================
-        # ADMINS TABLE
-        # =================================================
-
-        cursor.execute("""
-            CREATE TABLE IF NOT EXISTS admins (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-
-                admin_id TEXT UNIQUE NOT NULL,
-
-                name TEXT NOT NULL,
-
-                email TEXT UNIQUE NOT NULL,
-
-                password TEXT NOT NULL,
-
-                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-            )
-        """)
-
-
-        # =================================================
-        # TEACHERS TABLE
-        # =================================================
-
-        cursor.execute("""
-            CREATE TABLE IF NOT EXISTS teachers (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-
-                teacher_id TEXT UNIQUE NOT NULL,
-
-                name TEXT NOT NULL,
-
-                email TEXT,
-
-                password TEXT NOT NULL,
-
-                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-            )
-        """)
-
-
-        # =================================================
-        # TEACHER-STUDENT ASSIGNMENT TABLE
-        # =================================================
-
-        cursor.execute("""
-            CREATE TABLE IF NOT EXISTS teacher_student (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-
-                teacher_id INTEGER NOT NULL,
-
-                student_id INTEGER NOT NULL,
-
-                assigned_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-
-                UNIQUE(teacher_id, student_id),
-
-                FOREIGN KEY(teacher_id)
-                REFERENCES teachers(id)
-                ON DELETE CASCADE,
-
-                FOREIGN KEY(student_id)
-                REFERENCES students(id)
-                ON DELETE CASCADE
-            )
-        """)
-
-
-        # =================================================
-        # ATTENDANCE TABLE
-        # =================================================
-        #
-        # Existing SAMS attendance flow uses the student's
-        # database ID in attendance.student_id.
-        #
-        # Therefore this is kept compatible with the
-        # existing application.
-        #
-        # =================================================
-
-        cursor.execute("""
-            CREATE TABLE IF NOT EXISTS attendance (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-
-                student_id TEXT NOT NULL,
-
-                date TEXT NOT NULL,
-
-                time TEXT NOT NULL,
-
-                latitude REAL,
-
-                longitude REAL,
-
-                distance REAL,
-
-                status TEXT DEFAULT 'Present',
-
-                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-
-                UNIQUE(student_id, date)
-            )
-        """)
-
-
-        # =================================================
-        # FACE PROFILES TABLE
-        # =================================================
-
-        cursor.execute("""
-            CREATE TABLE IF NOT EXISTS face_profiles (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-
-                student_id TEXT UNIQUE NOT NULL,
-
-                face_embedding BLOB NOT NULL,
-
-                model_name TEXT NOT NULL,
-
-                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-
-                updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-            )
-        """)
-
-        # =================================================
-        # CLASS SCHEDULE TABLE
-        # =================================================
-
-        cursor.execute("""
-            CREATE TABLE IF NOT EXISTS class_schedule (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-
-                year INTEGER NOT NULL,
-
-                month INTEGER NOT NULL,
-
-                total_classes INTEGER NOT NULL DEFAULT 30,
-
-                is_closed INTEGER NOT NULL DEFAULT 0,
-
-                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-
-                updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-
-                UNIQUE(year, month)
-            )
-        """)
-
-        # =================================================
-        # TEACHER-WISE MONTHLY CLASS SCHEDULE
-        # =================================================
-
-        cursor.execute("""
-            CREATE TABLE IF NOT EXISTS teacher_class_schedule (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                teacher_db_id INTEGER NOT NULL,
-                year INTEGER NOT NULL,
-                month INTEGER NOT NULL,
-                total_classes INTEGER NOT NULL DEFAULT 30,
-                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-                updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-                UNIQUE(teacher_db_id, year, month),
-                FOREIGN KEY (teacher_db_id) REFERENCES teachers(id)
-            )
-        """)
-
-        # =================================================
-        # ADD CLASS CLOSED COLUMN IF NOT EXISTS
-        # =================================================
-
-        try:
-
-            cursor.execute(
-                """
-                ALTER TABLE class_schedule
-                ADD COLUMN is_closed
-                INTEGER NOT NULL DEFAULT 0
-                """
-            )
-
-        except sqlite3.OperationalError:
-
-            pass
-
-        # =================================================
-        # FINAL COMMIT
-        # =================================================
-
-        conn.commit()
-
 
     except Exception:
-
         conn.rollback()
-
         raise
 
-
     finally:
-
         conn.close()
 
 
-# =========================================================
-# GET TOTAL CLASSES
-# =========================================================
 
 def get_total_classes(year, month):
 
     conn = get_connection()
 
     try:
-
-        cursor = conn.cursor()
-
-        cursor.execute(
+        record = conn.execute(
             """
             SELECT total_classes
             FROM class_schedule
-            WHERE year = ?
-            AND month = ?
+            WHERE year = %s AND month = %s
             """,
-            (
-                year,
-                month
-            )
-        )
-
-        record = cursor.fetchone()
+            (int(year), int(month))
+        ).fetchone()
 
         if record:
-
             return int(record["total_classes"])
 
         return DEFAULT_TOTAL_CLASSES
 
     finally:
-
         conn.close()
-# =========================================================
-# GET CLASS STATUS
-# =========================================================
+
 
 def get_class_status(year, month):
 
     conn = get_connection()
 
     try:
-
-        cursor = conn.cursor()
-
-        cursor.execute(
+        record = conn.execute(
             """
             SELECT is_closed
             FROM class_schedule
-            WHERE year = ?
-            AND month = ?
+            WHERE year = %s AND month = %s
             """,
-            (
-                year,
-                month
-            )
-        )
+            (int(year), int(month))
+        ).fetchone()
 
-        record = cursor.fetchone()
-
-        if record:
-
-            return bool(record["is_closed"])
-
-        return False
+        return bool(record["is_closed"]) if record else False
 
     finally:
-
         conn.close()
 
-
-# =========================================================
-# CLOSE CLASSES
-# =========================================================
 
 def close_classes(year, month):
 
     conn = get_connection()
 
     try:
-
-        cursor = conn.cursor()
-
-        cursor.execute(
+        conn.execute(
             """
             UPDATE class_schedule
-            SET is_closed = 1,
+            SET is_closed = TRUE,
                 updated_at = CURRENT_TIMESTAMP
-            WHERE year = ?
-            AND month = ?
+            WHERE year = %s AND month = %s
             """,
-            (
-                year,
-                month
-            )
+            (int(year), int(month))
         )
-
         conn.commit()
 
-    finally:
-
-        conn.close()
-
-# =========================================================
-# GET CLASS STATUS
-# =========================================================
-
-def get_class_status(year, month):
-
-    conn = get_connection()
-
-    try:
-
-        cursor = conn.cursor()
-
-        cursor.execute(
-            """
-            SELECT is_closed
-            FROM class_schedule
-            WHERE year = ?
-            AND month = ?
-            """,
-            (
-                year,
-                month
-            )
-        )
-
-        record = cursor.fetchone()
-
-        if record:
-
-            return bool(record["is_closed"])
-
-        return False
+    except Exception:
+        conn.rollback()
+        raise
 
     finally:
-
         conn.close()
 
-
-# =========================================================
-# CLOSE CLASSES
-# =========================================================
-
-def close_classes(year, month):
-
-    conn = get_connection()
-
-    try:
-
-        cursor = conn.cursor()
-
-        cursor.execute(
-            """
-            UPDATE class_schedule
-            SET is_closed = 1
-            WHERE year = ?
-            AND month = ?
-            """,
-            (
-                year,
-                month
-            )
-        )
-
-        conn.commit()
-
-    finally:
-
-        conn.close()
-
-# =========================================================
-# SAVE / UPDATE TOTAL CLASSES
-# =========================================================
 
 def save_total_classes(year, month, total_classes):
 
     conn = get_connection()
 
     try:
-
-        cursor = conn.cursor()
-
-        cursor.execute(
+        conn.execute(
             """
             INSERT INTO class_schedule
-            (
-                year,
-                month,
-                total_classes
-            )
-            VALUES (?, ?, ?)
-
-            ON CONFLICT(year, month)
+                (year, month, total_classes)
+            VALUES (%s, %s, %s)
+            ON CONFLICT (year, month)
             DO UPDATE SET
-                total_classes = excluded.total_classes,
+                total_classes = EXCLUDED.total_classes,
                 updated_at = CURRENT_TIMESTAMP
             """,
-            (
-                year,
-                month,
-                int(total_classes)
-            )
+            (int(year), int(month), int(total_classes))
         )
-
         conn.commit()
 
     except Exception:
-
         conn.rollback()
-
         raise
 
     finally:
-
         conn.close()
 
-
-# =========================================================
-# GET TEACHER-WISE MONTHLY TOTAL CLASSES
-# =========================================================
 
 def get_teacher_total_classes(teacher_db_id, year, month):
 
     conn = get_connection()
 
     try:
-        cursor = conn.cursor()
-
-        cursor.execute(
+        record = conn.execute(
             """
             SELECT total_classes
             FROM teacher_class_schedule
-            WHERE teacher_db_id = ?
-            AND year = ?
-            AND month = ?
+            WHERE teacher_db_id = %s
+              AND year = %s
+              AND month = %s
             """,
             (int(teacher_db_id), int(year), int(month))
-        )
-
-        record = cursor.fetchone()
+        ).fetchone()
 
         if record:
             return int(record["total_classes"])
@@ -636,10 +224,6 @@ def get_teacher_total_classes(teacher_db_id, year, month):
     finally:
         conn.close()
 
-
-# =========================================================
-# SAVE TEACHER-WISE MONTHLY TOTAL CLASSES
-# =========================================================
 
 def save_teacher_total_classes(
     teacher_db_id, year, month, total_classes
@@ -648,22 +232,14 @@ def save_teacher_total_classes(
     conn = get_connection()
 
     try:
-        cursor = conn.cursor()
-
-        cursor.execute(
+        conn.execute(
             """
             INSERT INTO teacher_class_schedule
-            (
-                teacher_db_id,
-                year,
-                month,
-                total_classes
-            )
-            VALUES (?, ?, ?, ?)
-
-            ON CONFLICT(teacher_db_id, year, month)
+                (teacher_db_id, year, month, total_classes)
+            VALUES (%s, %s, %s, %s)
+            ON CONFLICT (teacher_db_id, year, month)
             DO UPDATE SET
-                total_classes = excluded.total_classes,
+                total_classes = EXCLUDED.total_classes,
                 updated_at = CURRENT_TIMESTAMP
             """,
             (
@@ -673,7 +249,6 @@ def save_teacher_total_classes(
                 int(total_classes)
             )
         )
-
         conn.commit()
 
     except Exception:
