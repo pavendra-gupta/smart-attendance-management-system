@@ -36,11 +36,11 @@ from face_service import (
 )
 
 from face_recognition import verify_face
-from admin.admin_setup import admin_setup
-from admin.admin_login import admin_login
-from admin.admin_dashboard import admin_dashboard
+from admin.admin_setup_pg import admin_setup_pg as admin_setup
+from admin.admin_login_pg import admin_login_pg as admin_login
+from admin.admin_dashboard_pg import admin_dashboard_pg as admin_dashboard
 
-from admin.teacher_management import teacher_management
+from admin.teacher_management_pg import teacher_management_pg as teacher_management
 from admin.student_management import student_management
 from admin.attendance_management import attendance_management
 from teacher_login import teacher_login
