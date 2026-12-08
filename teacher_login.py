@@ -1,6 +1,6 @@
 import streamlit as st
 
-from admin.teacher_management import verify_teacher_login
+from admin.teacher_management_pg import verify_teacher_login
 from teacher_dashboard import teacher_dashboard
 
 
