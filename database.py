@@ -17,6 +17,7 @@ EXPECTED_TABLES = {
     "attendance",
     "class_control",
     "class_schedule",
+    "classroom_location_settings",
     "face_profiles",
     "students",
     "teacher_class_schedule",
@@ -264,3 +265,93 @@ def save_teacher_total_classes(
 # =========================================================
 
 create_database()
+
+# =========================================================
+# CLASSROOM LOCATION MANAGEMENT
+# =========================================================
+
+def get_active_classroom_location():
+
+    conn = get_connection()
+
+    try:
+        record = conn.execute(
+            """
+            SELECT
+                id,
+                classroom_name,
+                latitude,
+                longitude,
+                allowed_radius,
+                updated_at,
+                updated_by
+            FROM classroom_location_settings
+            WHERE id = 1
+              AND is_active = TRUE
+            """
+        ).fetchone()
+
+        return record
+
+    finally:
+        conn.close()
+
+
+def update_classroom_location(
+    classroom_name,
+    latitude,
+    longitude,
+    allowed_radius,
+    updated_by
+):
+
+    classroom_name = str(classroom_name).strip()
+    latitude = float(latitude)
+    longitude = float(longitude)
+    allowed_radius = int(allowed_radius)
+
+    if not classroom_name:
+        raise ValueError("Classroom name cannot be empty.")
+
+    if not -90 <= latitude <= 90:
+        raise ValueError("Invalid latitude.")
+
+    if not -180 <= longitude <= 180:
+        raise ValueError("Invalid longitude.")
+
+    if not 0 < allowed_radius <= 5000:
+        raise ValueError("Radius must be between 1 and 5000 meters.")
+
+    conn = get_connection()
+
+    try:
+        conn.execute(
+            """
+            UPDATE classroom_location_settings
+            SET classroom_name = %s,
+                latitude = %s,
+                longitude = %s,
+                allowed_radius = %s,
+                is_active = TRUE,
+                updated_at = CURRENT_TIMESTAMP,
+                updated_by = %s
+            WHERE id = 1
+            """,
+            (
+                classroom_name,
+                latitude,
+                longitude,
+                allowed_radius,
+                updated_by
+            )
+        )
+
+        conn.commit()
+        return True
+
+    except Exception:
+        conn.rollback()
+        raise
+
+    finally:
+        conn.close()

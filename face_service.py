@@ -215,24 +215,12 @@ def save_face_embedding(
 
         cursor = conn.cursor()
 
-        # -------------------------------------------------
-        # Make sure embedding is float32
-        # -------------------------------------------------
-
         embedding = np.asarray(
             embedding,
             dtype=np.float32
         )
 
-        # -------------------------------------------------
-        # Convert embedding → bytes
-        # -------------------------------------------------
-
         embedding_bytes = embedding.tobytes()
-
-        # -------------------------------------------------
-        # Insert / Update
-        # -------------------------------------------------
 
         cursor.execute(
             """
@@ -259,20 +247,119 @@ def save_face_embedding(
 
         conn.commit()
 
-        return (
-            True,
-            "Face registered successfully."
-        )
+        return True, "Face registered successfully."
 
     except Exception as e:
 
         conn.rollback()
 
-        return (
-            False,
-            f"Database error: {e}"
-        )
+        return False, f"Database error: {e}"
 
     finally:
 
         conn.close()
+
+
+# =========================================================
+# VERIFY FACE FROM BROWSER IMAGE
+# =========================================================
+
+def verify_face_from_image(student_id, image_bytes):
+
+    try:
+
+        detector, recognizer = load_models()
+
+        conn = get_connection()
+
+        try:
+
+            cursor = conn.cursor()
+
+            cursor.execute(
+                """
+                SELECT face_embedding
+                FROM face_profiles
+                WHERE student_id = %s
+                """,
+                (int(student_id),)
+            )
+
+            record = cursor.fetchone()
+
+        finally:
+
+            conn.close()
+
+        if record is None:
+            return False, 0.0, "Face not registered"
+
+        stored_embedding = np.frombuffer(
+            record["face_embedding"],
+            dtype=np.float32
+        ).reshape(1, -1)
+
+        image_array = np.frombuffer(
+            image_bytes,
+            dtype=np.uint8
+        )
+
+        frame = cv2.imdecode(
+            image_array,
+            cv2.IMREAD_COLOR
+        )
+
+        if frame is None:
+            return False, 0.0, "Unable to read captured image"
+
+        height, width = frame.shape[:2]
+
+        detector.setInputSize((width, height))
+
+        _, faces = detector.detect(frame)
+
+        if faces is None or len(faces) == 0:
+            return False, 0.0, "No face detected"
+
+        if len(faces) > 1:
+            return False, 0.0, "Multiple faces detected"
+
+        aligned_face = recognizer.alignCrop(
+            frame,
+            faces[0]
+        )
+
+        if aligned_face is None:
+            return False, 0.0, "Could not align face"
+
+        live_embedding = recognizer.feature(
+            aligned_face
+        )
+
+        if live_embedding is None:
+            return False, 0.0, "Could not extract face feature"
+
+        live_embedding = np.asarray(
+            live_embedding,
+            dtype=np.float32
+        )
+
+        if stored_embedding.shape != live_embedding.shape:
+            return False, 0.0, "Face embedding format mismatch"
+
+        similarity = recognizer.match(
+            stored_embedding,
+            live_embedding,
+            cv2.FaceRecognizerSF_FR_COSINE
+        )
+
+        similarity = float(similarity)
+
+        if similarity >= 0.363:
+            return True, similarity, "Face matched"
+
+        return False, similarity, "Face not matched"
+
+    except Exception as e:
+
+        return False, 0.0, f"Face verification error: {e}"

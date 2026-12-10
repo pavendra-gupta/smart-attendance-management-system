@@ -25,24 +25,24 @@ from database import (
     save_total_classes,
     DEFAULT_TOTAL_CLASSES,
     get_teacher_total_classes,
-    save_teacher_total_classes
+    save_teacher_total_classes,
+    get_active_classroom_location
 )
 
 from streamlit_geolocation import streamlit_geolocation
 
 from face_service import (
     create_face_embedding,
-    save_face_embedding
+    save_face_embedding,
+    verify_face_from_image
 )
-
-from face_recognition import verify_face
 from admin.admin_setup_pg import admin_setup_pg as admin_setup
 from admin.admin_login_pg import admin_login_pg as admin_login
 from admin.admin_dashboard_pg import admin_dashboard_pg as admin_dashboard
 
 from admin.teacher_management_pg import teacher_management_pg as teacher_management
-from admin.student_management import student_management
-from admin.attendance_management import attendance_management
+from admin.student_management_pg import student_management
+from admin.attendance_management_pg import attendance_management
 from teacher_login import teacher_login
 from teacher_dashboard import teacher_dashboard
 
@@ -412,6 +412,22 @@ if st.session_state.logged_in:
             accuracy = location.get("accuracy")
 
             if latitude is not None and longitude is not None:
+                # GET LATEST ACTIVE CLASSROOM LOCATION
+                try:
+                    classroom_location = get_active_classroom_location()
+
+                except Exception as e:
+                    st.error(f"Classroom location database error: {e}")
+                    st.stop()
+
+                if classroom_location is None:
+                    st.error("Admin has not configured an active classroom location.")
+                    st.stop()
+
+                classroom_name = classroom_location["classroom_name"]
+                classroom_latitude = float(classroom_location["latitude"])
+                classroom_longitude = float(classroom_location["longitude"])
+                allowed_radius = int(classroom_location["allowed_radius"])
 
                 st.session_state.latitude = latitude
                 st.session_state.longitude = longitude
@@ -464,14 +480,14 @@ if st.session_state.logged_in:
                 distance = calculate_distance(
                     latitude,
                     longitude,
-                    COLLEGE_LATITUDE,
-                    COLLEGE_LONGITUDE
+                    classroom_latitude,
+                    classroom_longitude
                 )
 
                 st.session_state.distance = distance
 
                 st.write(
-                    f"**Distance from College:** "
+                    f"**Distance from {classroom_name}:** "
                     f"{distance:.2f} meters"
                 )
 
@@ -479,7 +495,7 @@ if st.session_state.logged_in:
                 # LOCATION VERIFICATION
                 # =================================================
 
-                if distance <= ALLOWED_RADIUS:
+                if distance <= allowed_radius:
 
                     st.success(
                         "☑️ You are inside the attendance area."
@@ -498,7 +514,7 @@ if st.session_state.logged_in:
                 st.write("---")
                 st.subheader("📝 Mark Attendance")
 
-                if distance <= ALLOWED_RADIUS:
+                if distance <= allowed_radius:
 
                     # STEP 1 - CHECK FACE REGISTRATION
 
@@ -540,12 +556,25 @@ if st.session_state.logged_in:
 
                         st.info("📷 Face verification required.")
 
-                        # Browser camera (works on HTTPS / localhost)
+                        # STEP 2 - OPEN CAMERA ONLY ON BUTTON CLICK
 
-                        camera_image = st.camera_input(
-                            "Take your face photo",
-                            key="attendance_face_camera"
-                        )
+                        if "open_attendance_face_camera" not in st.session_state:
+                            st.session_state.open_attendance_face_camera = False
+
+                        if st.button(
+                            "📷 Open Camera",
+                            key="open_attendance_face_camera_button"
+                        ):
+                            st.session_state.open_attendance_face_camera = True
+
+                        camera_image = None
+
+                        if st.session_state.open_attendance_face_camera:
+
+                            camera_image = st.camera_input(
+                                "Take your face photo",
+                                key="attendance_face_camera"
+                            )
 
                         # STEP 3 - VERIFY FACE BUTTON
 
@@ -804,16 +833,15 @@ if st.session_state.logged_in:
 
         if records:
 
-            history_df = pd.DataFrame(
-                records,
-                columns=[
-                    "Date",
-                    "Time",
-                    "Status",
-                    "Latitude",
-                    "Longitude",
-                    "Distance (m)"
-                ]
+            history_df = pd.DataFrame(records).rename(
+                columns={
+                    "date": "Date",
+                    "time": "Time",
+                    "status": "Status",
+                    "latitude": "Latitude",
+                    "longitude": "Longitude",
+                    "distance": "Distance (m)"
+                }
             )
 
             st.dataframe(
@@ -1307,17 +1335,15 @@ else:
 
                 today_records = cursor.fetchall()
 
-
                 if today_records:
 
-                    today_df = pd.DataFrame(
-                        today_records,
-                        columns=[
-                            "Student Name",
-                            "Time",
-                            "Status",
-                            "Distance (m)"
-                        ]
+                    today_df = pd.DataFrame(today_records).rename(
+                        columns={
+                            "name": "Student Name",
+                            "time": "Time",
+                            "status": "Status",
+                            "distance": "Distance (m)"
+                        }
                     )
 
                     st.dataframe(
@@ -1384,13 +1410,12 @@ else:
 
                     if search_students:
 
-                        search_df = pd.DataFrame(
-                            search_students,
-                            columns=[
-                                "Student ID",
-                                "Student Name",
-                                "Email"
-                            ]
+                        search_df = pd.DataFrame(search_students).rename(
+                            columns={
+                                "id": "Student ID",
+                                "name": "Student Name",
+                                "email": "Email"
+                            }
                         )
 
                         st.dataframe(
@@ -1529,13 +1554,12 @@ else:
 
                 if students_list:
 
-                    students_df = pd.DataFrame(
-                        students_list,
-                        columns=[
-                            "Student ID",
-                            "Student Name",
-                            "Email"
-                        ]
+                    students_df = pd.DataFrame(students_list).rename(
+                        columns={
+                            "id": "Student ID",
+                            "name": "Student Name",
+                            "email": "Email"
+                        }
                     )
 
                     st.dataframe(
@@ -1555,6 +1579,11 @@ else:
 
                     st.write("---")
                     st.subheader("✏️ Edit Student")
+                    if st.session_state.get("student_update_success"):
+                        st.success(
+                            st.session_state["student_update_success"]
+                        )
+                        del st.session_state["student_update_success"]
 
                     if students_list:
 
@@ -1596,14 +1625,21 @@ else:
                             new_name = st.text_input(
                                 "Student Name",
                                 value=current_name,
-                                key="edit_student_name"
+                                key=f"edit_student_name_{selected_edit_student_id}"
                             )
 
                             new_email = st.text_input(
                                 "Student Email",
                                 value=current_email,
-                                key="edit_student_email"
+                                key=f"edit_student_email_{selected_edit_student_id}"
                             )
+
+                            new_password = st.text_input(
+                                "New Password (Optional)",
+                                type="password",
+                                key=f"edit_student_password_{selected_edit_student_id}"
+                            )
+
 
                             # ---------------------------------------------
                             # UPDATE STUDENT
@@ -1614,6 +1650,7 @@ else:
                                 type="primary",
                                 key="update_student_button"
                             ):
+                                st.info("TEST: Update Student button clicked!")
 
                                 new_name = new_name.strip()
                                 new_email = new_email.strip()
@@ -1628,24 +1665,31 @@ else:
 
                                     try:
 
+
                                         cursor.execute(
                                             """
                                             UPDATE students
                                             SET name = %s,
-                                                email = %s
+                                                email = %s,
+                                                password = CASE
+                                                    WHEN %s = '' THEN password
+                                                    ELSE %s
+                                                END
                                             WHERE id = %s
                                             """,
                                             (
                                                 new_name,
                                                 new_email,
+                                                new_password.strip(),
+                                                new_password.strip(),
                                                 selected_edit_student_id
                                             )
                                         )
 
                                         conn.commit()
 
-                                        st.success(
-                                            "✅ Student details updated successfully."
+                                        st.session_state["student_update_success"] = (
+                                            "✅ Student details updated successfully!"
                                         )
 
                                         st.rerun()
@@ -1864,16 +1908,15 @@ else:
 
                             if profile_attendance:
 
-                                profile_df = pd.DataFrame(
-                                    profile_attendance,
-                                    columns=[
-                                        "Date",
-                                        "Time",
-                                        "Status",
-                                        "Latitude",
-                                        "Longitude",
-                                        "Distance (m)"
-                                    ]
+                                profile_df = pd.DataFrame(profile_attendance).rename(
+                                    columns={
+                                        "date": "Date",
+                                        "time": "Time",
+                                        "status": "Status",
+                                        "latitude": "Latitude",
+                                        "longitude": "Longitude",
+                                        "distance": "Distance (m)"
+                                    }
                                 )
 
                                 # -------------------------------------------------
@@ -1996,20 +2039,28 @@ else:
                                 "💾Face is not registered "
                                 "for this student."
                             )
+
                         # -------------------------------------------------
                         # CAMERA
                         # -------------------------------------------------
 
-                        camera_image = None
+                        if "open_student_face_camera" not in st.session_state:
+                            st.session_state.open_student_face_camera = False
+
+                        if "student_face_photo_bytes" not in st.session_state:
+                            st.session_state.student_face_photo_bytes = None
 
                         if st.button(
                             "📷 Open Camera",
                             key="open_student_face_camera_button"
                         ):
+
+                            st.session_state.student_face_photo_bytes = None
                             st.session_state.open_student_face_camera = True
 
-                        if "open_student_face_camera" not in st.session_state:
-                            st.session_state.open_student_face_camera = False
+                        # -------------------------------------------------
+                        # CAPTURE PHOTO
+                        # -------------------------------------------------
 
                         if st.session_state.open_student_face_camera:
 
@@ -2018,6 +2069,27 @@ else:
                                 key="student_face_camera",
                                 resolution="720p"
                             )
+
+                            if camera_image is not None:
+
+                                st.session_state.student_face_photo_bytes = (
+                                    camera_image.getvalue()
+                                )
+
+                                st.session_state.open_student_face_camera = False
+
+                                st.rerun()
+
+                        # -------------------------------------------------
+                        # REGISTER FACE
+                        # -------------------------------------------------
+
+                        if st.session_state.student_face_photo_bytes is not None:
+
+                            st.success(
+                                "✅ Photo captured successfully. Camera closed."
+                            )
+
                             if st.button(
                                 "💾 Register Face",
                                 type="primary",
@@ -2030,23 +2102,15 @@ else:
 
                                     embedding, message = (
                                         create_face_embedding(
-                                            camera_image.getvalue()
+                                            st.session_state.student_face_photo_bytes
                                         )
                                     )
-
-                                # -------------------------------------------------
-                                # FACE PROCESSING FAILED
-                                # -------------------------------------------------
 
                                 if embedding is None:
 
                                     st.error(
                                         f"❌ {message}"
                                     )
-
-                                # -------------------------------------------------
-                                # FACE PROCESSING SUCCESS
-                                # -------------------------------------------------
 
                                 else:
 
@@ -2078,12 +2142,15 @@ else:
                                             f"{selected_face_student_id}"
                                         )
 
+                                        st.session_state.student_face_photo_bytes = None
+                                        st.session_state.open_student_face_camera = False
+
                                         st.rerun()
 
                                     else:
 
                                         st.error(
-                                            f"☑️ {save_message}"
+                                            f"❌ {save_message}"
                                         )
 
                     # -----------------------------------------
@@ -2294,19 +2361,19 @@ else:
                                             new_name = st.text_input(
                                                 "Student Name",
                                                 value=current_name,
-                                                key="edit_student_name"
+                                                key=f"edit_student_name_{selected_edit_student_id}"
                                             )
 
                                             new_email = st.text_input(
                                                 "Student Email",
                                                 value=current_email,
-                                                key="edit_student_email"
+                                                key=f"edit_student_email_{selected_edit_student_id}"
                                             )
 
                                             new_password = st.text_input(
                                                 "New Password",
                                                 type="password",
-                                                key="edit_student_password"
+                                                key=f"edit_student_password_{selected_edit_student_id}"
                                             )
 
                                             update_student = st.form_submit_button(
@@ -2466,17 +2533,16 @@ else:
 
                 if today_records:
 
-                    today_df = pd.DataFrame(
-                        today_records,
-                        columns=[
-                            "Student Name",
-                            "Date",
-                            "Time",
-                            "Status",
-                            "Latitude",
-                            "Longitude",
-                            "Distance (m)"
-                        ]
+                    today_df = pd.DataFrame(today_records).rename(
+                        columns={
+                            "name": "Student Name",
+                            "date": "Date",
+                            "time": "Time",
+                            "status": "Status",
+                            "latitude": "Latitude",
+                            "longitude": "Longitude",
+                            "distance": "Distance (m)"
+                        }
                     )
 
                     st.dataframe(
@@ -2544,17 +2610,16 @@ else:
 
                 if date_records:
 
-                    date_df = pd.DataFrame(
-                        date_records,
-                        columns=[
-                            "Student Name",
-                            "Date",
-                            "Time",
-                            "Status",
-                            "Latitude",
-                            "Longitude",
-                            "Distance (m)"
-                        ]
+                    date_df = pd.DataFrame(date_records).rename(
+                        columns={
+                            "name": "Student Name",
+                            "date": "Date",
+                            "time": "Time",
+                            "status": "Status",
+                            "latitude": "Latitude",
+                            "longitude": "Longitude",
+                            "distance": "Distance (m)"
+                        }
                     )
 
                     st.dataframe(
@@ -2703,19 +2768,18 @@ else:
 
                 if filtered_records:
 
-                    filtered_df = pd.DataFrame(
-                        filtered_records,
-                        columns=[
-                            "Student ID",
-                            "Student Name",
-                            "Email",
-                            "Date",
-                            "Time",
-                            "Status",
-                            "Latitude",
-                            "Longitude",
-                            "Distance (m)"
-                        ]
+                    filtered_df = pd.DataFrame(filtered_records).rename(
+                        columns={
+                            "id": "Student ID",
+                            "name": "Student Name",
+                            "email": "Email",
+                            "date": "Date",
+                            "time": "Time",
+                            "status": "Status",
+                            "latitude": "Latitude",
+                            "longitude": "Longitude",
+                            "distance": "Distance (m)"
+                        }
                     )
 
                     st.success(
@@ -2750,232 +2814,6 @@ else:
                         "No attendance records match the selected filters."
                     )
 
-                    # =========================================================
-                    # ATTENDANCE MONTH / YEAR FILTER
-                    # =========================================================
-
-                    current_date = datetime.now()
-
-                    filter_col1, filter_col2 = st.columns(2)
-
-                    with filter_col1:
-
-                        selected_year = st.number_input(
-                            "Select Year",
-                            min_value=2020,
-                            max_value=2100,
-                            value=current_date.year,
-                            step=1,
-                            key="teacher_attendance_year"
-                        )
-
-                    with filter_col2:
-                        month_names = [
-                            "January",
-                            "February",
-                            "March",
-                            "April",
-                            "May",
-                            "June",
-                            "July",
-                            "August",
-                            "September",
-                            "October",
-                            "November",
-                            "December"
-                        ]
-
-                        selected_month_name = st.selectbox(
-                            "Select Month",
-                            month_names,
-                            index=current_date.month - 1,
-                            key="teacher_attendance_month"
-                        )
-
-                    selected_month = (
-                        month_names.index(selected_month_name) + 1
-                    )
-
-                    # =========================================================
-                    # GET SELECTED MONTH ATTENDANCE
-                    # =========================================================
-
-                    cursor.execute(
-                        """
-                        SELECT
-                            attendance.date,
-                            attendance.time,
-                            attendance.status,
-                            attendance.latitude,
-                            attendance.longitude,
-                            attendance.distance
-                        FROM attendance
-                        WHERE attendance.student_id = %s
-                        AND EXTRACT(YEAR FROM attendance.date) = %s
-                        AND EXTRACT(MONTH FROM attendance.date) = %s
-                        ORDER BY attendance.date DESC,
-                                attendance.time DESC
-                        """,
-                        (
-                            selected_student_id,
-                            selected_year,
-                            selected_month
-                        )
-                    )
-
-                    student_attendance = cursor.fetchall()
-
-                    if student_attendance:
-
-                        student_attendance_df = pd.DataFrame(
-                            student_attendance,
-                            columns=[
-                                "Date",
-                                "Time",
-                                "Status",
-                                "Latitude",
-                                "Longitude",
-                                "Distance (m)"
-                            ]
-                        )
-                        # -----------------------------------------
-                        # ATTENDANCE COUNT
-                        # -----------------------------------------
-
-                        total_records = len(student_attendance)
-
-                        present_records = sum(
-                            1
-                            for record in student_attendance
-                            if record[2] == "Present"
-                        )
-
-                        # -----------------------------------------
-                        # SELECTED MONTH / YEAR
-                        # -----------------------------------------
-
-                        current_date = datetime.now()
-
-                        selected_year = st.number_input(
-                            "Select Year",
-                            min_value=2020,
-                            max_value=2100,
-                            value=current_date.year,
-                            step=1,
-                            key="teacher_attendance_year"
-                        )
-
-                        month_names = [
-                            "January",
-                            "February",
-                            "March",
-                            "April",
-                            "May",
-                            "June",
-                            "July",
-                            "August",
-                            "September",
-                            "October",
-                            "November",
-                            "December"
-                        ]
-
-                        selected_month_name = st.selectbox(
-                            "Select Month",
-                            month_names,
-                            index=current_date.month - 1,
-                            key="teacher_attendance_month"
-                        )
-
-                        selected_month = (
-                            month_names.index(selected_month_name) + 1
-                        )
-
-                        # -----------------------------------------
-                        # SELECTED MONTH PRESENT COUNT
-                        # -----------------------------------------
-
-                        cursor.execute(
-                            """
-                                SELECT COUNT(*)
-                                FROM attendance
-                                WHERE student_id = %s
-                                AND EXTRACT(YEAR FROM date) = %s
-                                AND EXTRACT(MONTH FROM date) = %s
-                                AND status = 'Present'
-                            """,
-                                (
-                                    selected_student_id,
-                                    selected_year,
-                                    selected_month
-                                )
-                        )
-
-                        monthly_present = cursor.fetchone()[0]
-
-                        # -----------------------------------------
-                        # TOTAL CLASSES
-                        # -----------------------------------------
-
-                        monthly_classes = get_total_classes(
-                            int(selected_year),
-                            selected_month
-                        )
-
-                        # -----------------------------------------
-                        # ATTENDANCE PERCENTAGE
-                        # -----------------------------------------
-
-                        if monthly_classes > 0:
-
-                            attendance_percentage = (
-                                monthly_present / monthly_classes
-                            ) * 100
-
-                        else:
-
-                            attendance_percentage = 0
-
-                        # -----------------------------------------
-                        # STATISTICS
-                        # -----------------------------------------
-
-                        col1, col2, col3, col4 = st.columns(4)
-
-                        with col1:
-
-                            st.metric(
-                                "📊 Attendance Records",
-                                total_records
-                            )
-
-                        with col2:
-
-                            st.metric(
-                                "📊 Present",
-                                monthly_present
-                            )
-
-                        with col3:
-
-                            st.metric(
-                                "Total Classes",
-                                monthly_classes
-                            )
-
-                        with col4:
-
-                            st.metric(
-                                "Attendance %",
-                                f"{attendance_percentage:.2f}%"
-                            )
-
-                    else:
-
-                        st.info(
-                            "No attendance records found "
-                            "for this student."
-                        )
 
             # =========================================================
             # ATTENDANCE REPORT
@@ -3178,10 +3016,15 @@ else:
                             "⚠️ No student has attendance below 70%."
                         )
 
+                    st.write("---")
+
+                    st.subheader("📋 Complete Student Attendance Report")
+
                     st.dataframe(
                         report_df,
                         use_container_width=True,
-                        hide_index=True
+                        hide_index=True,
+                        height=500
                     )
 
                     # -------------------------------------------------
@@ -3666,19 +3509,18 @@ else:
 
                     if records:
 
-                        export_df = pd.DataFrame(
-                            records,
-                            columns=[
-                                "Student ID",
-                                "Student Name",
-                                "Email",
-                                "Date",
-                                "Time",
-                                "Status",
-                                "Latitude",
-                                "Longitude",
-                                "Distance (m)"
-                            ]
+                        export_df = pd.DataFrame(records).rename(
+                            columns={
+                                "id": "Student ID",
+                                "name": "Student Name",
+                                "email": "Email",
+                                "date": "Date",
+                                "time": "Time",
+                                "status": "Status",
+                                "latitude": "Latitude",
+                                "longitude": "Longitude",
+                                "distance": "Distance (m)"
+                            }
                         )
 
                         st.write("---")

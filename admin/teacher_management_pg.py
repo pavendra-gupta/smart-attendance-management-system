@@ -389,14 +389,6 @@ def teacher_management_pg():
 
                 cursor.execute(
                     """
-                    DELETE FROM teacher_student
-                    WHERE teacher_id = %s
-                    """,
-                    (selected_id,)
-                )
-
-                cursor.execute(
-                    """
                     DELETE FROM teachers
                     WHERE id = %s
                     """,

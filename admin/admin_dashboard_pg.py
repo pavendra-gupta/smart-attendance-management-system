@@ -1,8 +1,8 @@
 ﻿import streamlit as st
-
+from admin.classroom_location import classroom_location_management
 from admin.teacher_management_pg import teacher_management_pg
-from admin.student_management import student_management
-from admin.attendance_management import attendance_management
+from admin.student_management_pg import student_management
+from admin.attendance_management_pg import attendance_management
 
 
 def admin_dashboard_pg():
@@ -18,12 +18,13 @@ def admin_dashboard_pg():
 
     admin_menu = st.selectbox(
         "Admin Menu",
-        [
-            "Dashboard",
-            "Teacher Management",
-            "Student Management",
-            "Attendance Management"
-        ],
+[
+    "Dashboard",
+    "Teacher Management",
+    "Student Management",
+    "Attendance Management",
+    "Classroom Location"
+],
         key="admin_dashboard_pg_menu"
     )
 
@@ -69,3 +70,6 @@ def admin_dashboard_pg():
 
     elif admin_menu == "Attendance Management":
         attendance_management()
+
+    elif admin_menu == "Classroom Location":
+        classroom_location_management()
